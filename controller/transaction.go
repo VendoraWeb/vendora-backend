@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -366,7 +364,7 @@ func Checkout(c *fiber.Ctx) error {
 	}
 	now := time.Now()
 	nowDT := primitive.NewDateTimeFromTime(now)
-	expDT := primitive.NewDateTimeFromTime(now.Add(15 * time.Minute))
+	expDT := primitive.NewDateTimeFromTime(now.Add(PaymentWindow))
 	dest := inferDestinationCoords(req.ShippingAddress)
 	origin := model.GeoLocation{
 		Label: "Gudang Ruko Penjual (Jakarta Pusat)",
@@ -515,9 +513,10 @@ func holdEscrowFunds(tx model.Transaction, shopSubtotals map[primitive.ObjectID]
 		if shopOID.IsZero() || gross <= 0 {
 			continue
 		}
-		tax := math.Round(gross * txFeeRate(tx))
+		split := escrowSplitFor(tx, shopOID, gross)
+		tax := split.Tax
 		// yang nanti cair ke penjual: dikurangi komisi dan subsidi gratis ongkir
-		net := gross - tax - shopSubsidyInTx(tx, shopOID)
+		net := split.SellerNet()
 
 		_, _ = config.DB.Collection("shops").UpdateOne(
 			ctx,
@@ -533,7 +532,7 @@ func holdEscrowFunds(tx model.Transaction, shopSubtotals map[primitive.ObjectID]
 			GrossAmount:   gross,
 			TaxAmount:     tax,
 			NetAmount:     net,
-			Description:   fmt.Sprintf("Dana ditahan di Escrow Admin untuk pesanan #%s (Komisi platform %s: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), feePercentText(txFeeRate(tx)), tax),
+			Description:   holdLedgerText(tx, split),
 			CreatedAt:     primitive.NewDateTimeFromTime(time.Now()),
 		}
 		_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, ledger)
@@ -570,10 +569,11 @@ func releaseEscrowFunds(ctx context.Context, tx model.Transaction) {
 
 	nowDT := primitive.NewDateTimeFromTime(time.Now())
 	for shopOID, gross := range shopTotals {
-		tax := math.Round(gross * txFeeRate(tx))
-		net := gross - tax
-		subsidy := shopSubsidyInTx(tx, shopOID)
-		payout := net - subsidy
+		split := escrowSplitFor(tx, shopOID, gross)
+		tax := split.Tax
+		net := split.AfterCommission()
+		subsidy := split.Subsidy
+		payout := split.SellerNet()
 
 		// Pindahkan dari escrow_balance ke balance (saldo aktif yang bisa ditarik penjual)
 		var shop model.Shop
@@ -601,7 +601,7 @@ func releaseEscrowFunds(ctx context.Context, tx model.Transaction) {
 			GrossAmount:   gross,
 			TaxAmount:     tax,
 			NetAmount:     net,
-			Description:   fmt.Sprintf("Pencairan Escrow pesanan #%s ke Saldo Aktif Penjual (Potongan komisi %s: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), feePercentText(txFeeRate(tx)), tax),
+			Description:   releaseLedgerText(tx, split),
 			CreatedAt:     nowDT,
 		}
 		_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, ledger)
@@ -654,9 +654,9 @@ func refundEscrowAndRestoreStock(ctx context.Context, tx model.Transaction, rest
 	if tx.EscrowStatus == "held" {
 		shopTotals := escrowGrossByShop(tx)
 		for shopOID, gross := range shopTotals {
-			tax := math.Round(gross * txFeeRate(tx))
+			split := escrowSplitFor(tx, shopOID, gross)
 			// yang ditahan untuk penjual saat dibayar (lihat holdEscrowFunds); subsidi tidak ditagihkan bila refund
-			net := gross - tax - shopSubsidyInTx(tx, shopOID)
+			net := split.SellerNet()
 			var shop model.Shop
 			_ = config.DB.Collection("shops").FindOne(ctx, bson.M{"_id": shopOID}).Decode(&shop)
 			decEscrow := net
@@ -677,7 +677,7 @@ func refundEscrowAndRestoreStock(ctx context.Context, tx model.Transaction, rest
 				GrossAmount:   gross,
 				TaxAmount:     0,
 				NetAmount:     gross,
-				Description:   fmt.Sprintf("Pengembalian dana (Refund Escrow) ke pembeli untuk pesanan #%s yang dibatalkan", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:])),
+				Description:   refundLedgerText(tx, split),
 				CreatedAt:     primitive.NewDateTimeFromTime(time.Now()),
 			}
 			_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, ledger)
@@ -799,14 +799,10 @@ func GetPaymentStatus(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Anda tidak memiliki akses ke status pembayaran pesanan ini")
 	}
 
-	// Auto-cancel bila pending_payment sudah lewat batas waktu 15 menit (atomik agar stok tidak dikembalikan ganda)
+	// Auto-cancel bila pending_payment sudah lewat batas waktu bayar (PaymentWindow) (atomik agar stok tidak dikembalikan ganda)
+	// Logika pembatalan dipakai bersama penyapu otomatis (unpaid_sweep.go).
 	if tx.Status == "pending_payment" && tx.PaymentExpiresAt != nil && time.Now().After(tx.PaymentExpiresAt.Time()) {
-		if res, err := config.DB.Collection("transactions").UpdateOne(
-			ctx,
-			bson.M{"_id": oid, "status": "pending_payment"},
-			bson.M{"$set": bson.M{"status": "cancelled", "escrow_status": "unpaid"}},
-		); err == nil && res.ModifiedCount == 1 {
-			refundEscrowAndRestoreStock(ctx, tx, true)
+		if expireUnpaidOrder(ctx, tx) {
 			tx.Status = "cancelled"
 			tx.EscrowStatus = "unpaid"
 		}
@@ -836,6 +832,7 @@ func ListTransactions(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Database connection not initialized")
 	}
 	maybeSweepAutoComplete()
+	maybeSweepExpiredUnpaid() // sinkron, timeout pendek; gagal → dicatat, handler tetap jalan
 
 	authUser, aerr := requireAuth(c)
 	if authUser == nil {
@@ -1054,27 +1051,7 @@ func buildTrackingStateForStatus(tx model.Transaction, nextStatus string) (event
 //
 // Penjual TIDAK bisa menandai "success" sendiri, sehingga dana Escrow tidak bisa dicairkan sepihak.
 
-// AutoCompleteDuration = berapa lama setelah barang dikirim pesanan otomatis selesai bila pembeli
-// diam dan tidak komplain. Atur lewat env AUTO_COMPLETE_HOURS (default 168 jam = 7 hari).
-func AutoCompleteDuration() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("AUTO_COMPLETE_HOURS")); v != "" {
-		if h, err := strconv.ParseFloat(v, 64); err == nil && h > 0 {
-			return time.Duration(h * float64(time.Hour))
-		}
-	}
-	return 7 * 24 * time.Hour
-}
-
-// PendingConfirmDuration = batas waktu penjual wajib mengonfirmasi pesanan baru (status "pending").
-// Atur lewat env PENDING_CONFIRM_TIMEOUT_HOURS (default 24 jam).
-func PendingConfirmDuration() time.Duration {
-	if v := strings.TrimSpace(os.Getenv("PENDING_CONFIRM_TIMEOUT_HOURS")); v != "" {
-		if h, err := strconv.ParseFloat(v, 64); err == nil && h > 0 {
-			return time.Duration(h * float64(time.Hour))
-		}
-	}
-	return 24 * time.Hour
-}
+// Periode (batas bayar, konfirmasi penjual, auto-selesai/retur) ada di escrow_periods.go.
 
 // ComputeOrderSubtotal menghitung subtotal barang TANPA ongkir sesuai urutan prioritas:
 // 1) subtotal_amount (> 0)
@@ -1132,6 +1109,31 @@ func shopSubsidyInTx(t model.Transaction, shopOID primitive.ObjectID) float64 {
 		return t.ShippingSubsidy
 	}
 	return 0
+}
+
+// escrowSplit adalah pembagian dana satu ruko pada satu pesanan (lihat docs/ALUR_DANA.md).
+//
+//	Gross   = harga barang ruko - voucher ruko          (dasar escrow & komisi)
+//	Tax     = round(Gross x tarif komisi pesanan)        (pendapatan platform)
+//	Subsidy = subsidi gratis ongkir ditanggung penjual   (0 bila tidak ada)
+type escrowSplit struct {
+	Gross, Tax, Subsidy float64
+}
+
+// AfterCommission: Gross - Tax. Dicatat sebagai NetAmount baris escrow_release.
+func (s escrowSplit) AfterCommission() float64 { return s.Gross - s.Tax }
+
+// SellerNet: Gross - Tax - Subsidy. Yang ditahan saat dibayar dan yang akhirnya masuk Saldo Aktif.
+func (s escrowSplit) SellerNet() float64 { return s.Gross - s.Tax - s.Subsidy }
+
+// escrowSplitFor menghitung pembagian dana ruko dari dasar escrow (gross) yang sudah diketahui.
+func escrowSplitFor(t model.Transaction, shopOID primitive.ObjectID, gross float64) escrowSplit {
+	return escrowSplit{Gross: gross, Tax: math.Round(gross * txFeeRate(t)), Subsidy: shopSubsidyInTx(t, shopOID)}
+}
+
+// shopEscrowSplit: pembagian dana satu ruko pada pesanan, dihitung dari isi pesanan.
+func shopEscrowSplit(t model.Transaction, shopOID primitive.ObjectID) escrowSplit {
+	return escrowSplitFor(t, shopOID, shopGrossInTx(t, shopOID))
 }
 
 // escrowGrossByShop: dasar escrow per ruko untuk satu pesanan (satu-satunya tempat menghitungnya).
@@ -1515,7 +1517,7 @@ var (
 // berguna di hosting serverless (Vercel) yang tidak punya proses latar belakang.
 func maybeSweepAutoComplete() {
 	autoSweepMu.Lock()
-	if time.Since(lastAutoSweep) < time.Minute {
+	if time.Since(lastAutoSweep) < AutoSweepMinInterval {
 		autoSweepMu.Unlock()
 		return
 	}
@@ -1527,7 +1529,7 @@ func maybeSweepAutoComplete() {
 // StartAutoCompleteWorker menjalankan penyapu berkala untuk server biasa (go run / VPS).
 func StartAutoCompleteWorker() {
 	go func() {
-		t := time.NewTicker(5 * time.Minute)
+		t := time.NewTicker(AutoCompleteWorkerInterval)
 		defer t.Stop()
 		AutoCompleteDueOrders()
 		for range t.C {
@@ -1673,9 +1675,8 @@ func GetWalletSummary(c *fiber.Ctx) error {
 			if t.Status == "cancelled" {
 				continue
 			}
-			shopGross := shopGrossInTx(t, shopOID)
-			tax := math.Round(shopGross * txFeeRate(t))
-			net := shopGross - tax - shopSubsidyInTx(t, shopOID)
+			split := shopEscrowSplit(t, shopOID)
+			shopGross, tax, net := split.Gross, split.Tax, split.SellerNet()
 			if t.Status == "success" || t.EscrowStatus == "released" {
 				calcReleasedGross += shopGross
 				calcTaxPaid += tax
@@ -1812,9 +1813,7 @@ func WithdrawSellerBalance(c *fiber.Ctx) error {
 	var calcReleasedNet float64
 	for _, t := range txs {
 		if t.Status == "success" || t.EscrowStatus == "released" {
-			shopGross := shopGrossInTx(t, shopOID)
-			tax := math.Round(shopGross * txFeeRate(t))
-			calcReleasedNet += (shopGross - tax - shopSubsidyInTx(t, shopOID))
+			calcReleasedNet += shopEscrowSplit(t, shopOID).SellerNet()
 		}
 	}
 	available := calcReleasedNet - shop.TotalWithdrawn

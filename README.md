@@ -34,6 +34,10 @@ backend/
     ├── shop.go               # CRUD ruko, tarif sewa, perpanjangan, persetujuan status & penangguhan
     ├── ticket.go             # Tiket bantuan CS & balasan admin
     ├── transaction.go        # Checkout, pembayaran real-time, transisi status, Escrow, tracking peta, wallet & auto-complete worker
+    ├── escrow_periods.go     # Satu-satunya tempat periode alur dana (batas bayar, konfirmasi, auto-selesai = periode retur)
+    ├── escrow_ledger.go      # Teks keterangan baris ledger escrow (angka dari escrowSplit yang sama)
+    ├── unpaid_sweep.go       # Penyapu lazy pesanan belum dibayar yang lewat batas bayar (stok & voucher kembali)
+    ├── money_flow_integration_test.go # Skenario 26: alur dana end-to-end (release, refund sengketa, auto-selesai, voucher + gratis ongkir)
     ├── user.go               # Registrasi, profil, daftar pengguna (PII masked untuk admin), ban user
     ├── scenarios_test.go     # Skenario 01–10: uji unit & keamanan offline (CI-safe)
     └── crud_integration_test.go # Skenario 11–16: uji integrasi CRUD & Escrow end-to-end (DB sementara terisolasi)
@@ -77,6 +81,7 @@ backend/
 | | `POST /api/reviews/:id/reply`, `PATCH /api/admin/reviews/:id/hide` | Pemilik ruko / Admin | Balasan penjual (sekali) & moderasi ulasan; rata-rata di `Product`/`Shop` dihitung ulang |
 | **Tiket CS & Laporan** | `POST /api/tickets`, `GET /api/tickets`, `PUT /api/ticket/:id/reply` | Auth / Admin | Buat & balas tiket bantuan CS |
 | | `POST /api/reports`, `GET /api/admin/reports`, `PUT /api/admin/report/:id/resolve` | Publik / Admin | Laporan pelanggaran produk/toko & penyelesaian moderator |
+| **Alur Dana (Escrow)** | `POST /api/payment/:id/pay`, `POST /api/transaction/:id/confirm-received`, `PUT /api/transaction/:id/status`, `POST /api/disputes`, `PUT /api/dispute/:id/resolve`, `GET /api/wallet/summary` | Pembeli / Penjual / Admin | Dokumentasi lengkap di [`docs/ALUR_DANA.md`](docs/ALUR_DANA.md): status `unpaid → held → released/refunded`, ledger per kejadian, rumus voucher & gratis ongkir. Periode di `controller/escrow_periods.go`: batas bayar 15 menit, konfirmasi penjual 24 jam (env `PENDING_CONFIRM_TIMEOUT_HOURS`), auto-selesai **7 hari** (env `AUTO_COMPLETE_HOURS`) yang juga menjadi periode retur/komplain. Pesanan belum dibayar yang lewat batas bayar dibatalkan otomatis oleh penyapu lazy di `GET /api/products` / `GET /api/transactions` |
 | **Chat & Notifikasi** | `POST /api/chat/send`, `GET /api/chat/history`, `GET /api/chat/inbox`, `GET /api/chat/unread`, `POST /api/chat/read`, `GET /api/chat/media/:id` | Auth / Media | Pesan teks + foto (max 3 MB), inbox & status baca |
 | | `GET /api/notifications`, `POST /api/notifications`, `PUT /api/notifications/:id/read`, `PUT /api/notifications/read-all` | Auth | Baca, buat promo/pengumuman, tandai dibaca |
 

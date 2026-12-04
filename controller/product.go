@@ -235,6 +235,9 @@ func ListProducts(c *fiber.Ctx) error {
 	if config.DB == nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Database connection not initialized")
 	}
+	// Kembalikan stok dari pesanan belum dibayar yang kedaluwarsa sebelum stok ditampilkan.
+	// Sinkron, timeout pendek; gagal → dicatat, handler tetap jalan.
+	maybeSweepExpiredUnpaid()
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 
