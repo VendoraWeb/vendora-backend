@@ -268,7 +268,7 @@ func ExportTransactionsCSV(c *fiber.Ctx) error {
 		shipping := t.ShippingCost
 		tax := t.PlatformFee
 		if tax <= 0 {
-			tax = math.Round(subtotal * PlatformFeeRate)
+			tax = math.Round(subtotal * txFeeRate(t))
 		}
 		netSeller := t.SellerNetAmount
 		if netSeller <= 0 {

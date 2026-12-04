@@ -47,6 +47,8 @@ type Product struct {
 	SizeGuide       *SizeGuide         `bson:"size_guide,omitempty" json:"size_guide,omitempty"`
 	Hidden          bool               `bson:"hidden,omitempty" json:"hidden,omitempty"` // disembunyikan oleh admin (moderasi)
 	ModerationNote  string             `bson:"moderation_note,omitempty" json:"moderation_note,omitempty"`
+	RatingAvg       float64            `bson:"rating_avg,omitempty" json:"rating_avg,omitempty"`     // rata-rata ulasan yang tampil (turunan, dihitung server)
+	RatingCount     int                `bson:"rating_count,omitempty" json:"rating_count,omitempty"` // jumlah ulasan yang tampil
 	CreatedAt       primitive.DateTime `bson:"created_at" json:"created_at"`
 }
 

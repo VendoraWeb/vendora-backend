@@ -154,6 +154,8 @@ type CheckoutReq struct {
 	PaymentMethod   string         `json:"payment_method"` // QRIS, VA_BCA, CARD, RETAIL
 	WaitPayment     bool           `json:"wait_payment"`   // true = buat invoice pending_payment dulu; false = bayar langsung terverifikasi
 	Items           []CheckoutItem `json:"items"`
+	// Vouchers: shop_id → kode voucher ruko itu (opsional). Satu voucher per ruko/pesanan.
+	Vouchers map[string]string `json:"vouchers"`
 }
 
 func Checkout(c *fiber.Ctx) error {
@@ -317,6 +319,47 @@ func Checkout(c *fiber.Ctx) error {
 		shopItems[it.ShopID] = append(shopItems[it.ShopID], it)
 	}
 
+	// Voucher ruko: divalidasi & dicadangkan di server sebelum pesanan dibuat
+	claims := map[primitive.ObjectID]*voucherClaim{}
+	rollbackClaims := func() {
+		for _, cl := range claims {
+			releaseVoucherClaim(context.Background(), cl.UsageID, cl.Voucher.ID)
+		}
+	}
+	for shopHex, code := range req.Vouchers {
+		if strings.TrimSpace(code) == "" {
+			continue
+		}
+		shopOID, err := primitive.ObjectIDFromHex(shopHex)
+		if err != nil || shopItems[shopOID] == nil {
+			rollbackDeducted()
+			rollbackClaims()
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Voucher "+normalizeVoucherCode(code)+" bukan untuk toko di keranjang ini")
+		}
+		v, err := findShopVoucher(context.Background(), shopOID, code)
+		if err != nil {
+			rollbackDeducted()
+			rollbackClaims()
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Kode voucher "+normalizeVoucherCode(code)+" tidak ditemukan di toko ini")
+		}
+		var shopSubtotal float64
+		for _, it := range shopItems[shopOID] {
+			shopSubtotal += it.Price * float64(it.Quantity)
+		}
+		discount, msg := computeVoucherDiscount(*v, shopSubtotal, time.Now())
+		if msg == "" {
+			var usageID primitive.ObjectID
+			if usageID, msg = claimVoucher(context.Background(), *v, buyerOID, discount); msg == "" {
+				claims[shopOID] = &voucherClaim{Voucher: *v, UsageID: usageID, Discount: discount}
+			}
+		}
+		if msg != "" {
+			rollbackDeducted()
+			rollbackClaims()
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Voucher "+v.Code+": "+msg)
+		}
+	}
+
 	courier := findCourier(req.CourierCode)
 	if req.PaymentMethod == "" {
 		req.PaymentMethod = "QRIS"
@@ -341,8 +384,25 @@ func Checkout(c *fiber.Ctx) error {
 			subtotal += it.Price * float64(it.Quantity)
 		}
 		shippingCost := courier.Cost
-		platformFee := math.Round(subtotal * PlatformFeeRate)
-		totalAmount := subtotal + shippingCost
+		// Potongan voucher ditanggung penjual. Komisi platform dihitung dari harga setelah diskon.
+		var voucherDiscount float64
+		var voucherID primitive.ObjectID
+		var voucherCode string
+		if cl := claims[shopOID]; cl != nil {
+			voucherDiscount, voucherID, voucherCode = cl.Discount, cl.Voucher.ID, cl.Voucher.Code
+		}
+		goodsPaid := subtotal - voucherDiscount
+		// Komisi mengikuti paket sewa ruko dan disimpan di transaksi (lihat txFeeRate)
+		shopDoc, _ := loadShop(context.Background(), shopOID)
+		commissionRate := planForShop(context.Background(), shopDoc).CommissionRate
+		platformFee := math.Round(goodsPaid * commissionRate)
+		// Gratis ongkir: pembeli membayar ongkir dikurangi subsidi; subsidi ditanggung penjual
+		// (dipotong saat dana cair). Ongkir penuh tetap dari tarif kurir di server.
+		var shippingSubsidy float64
+		if shopDoc != nil {
+			shippingSubsidy = computeShippingSubsidy(*shopDoc, goodsPaid, shippingCost)
+		}
+		totalAmount := goodsPaid + shippingCost - shippingSubsidy
 
 		txID := primitive.NewObjectID()
 		payToken, payCode := generatePaymentSecurity(txID, buyerOID, totalAmount, req.PaymentMethod)
@@ -370,9 +430,14 @@ func Checkout(c *fiber.Ctx) error {
 			Items:            items,
 			ShopID:           shopOID,
 			SubtotalAmount:   subtotal,
+			VoucherID:        voucherID,
+			VoucherCode:      voucherCode,
+			VoucherDiscount:  voucherDiscount,
 			ShippingCost:     shippingCost,
 			PlatformFee:      platformFee,
-			SellerNetAmount:  subtotal - platformFee,
+			ShippingSubsidy:  shippingSubsidy,
+			CommissionRate:   commissionRate,
+			SellerNetAmount:  goodsPaid - platformFee - shippingSubsidy,
 			TotalAmount:      totalAmount,
 			EscrowStatus:     escrowStatus,
 			PaymentMethod:    req.PaymentMethod,
@@ -403,12 +468,16 @@ func Checkout(c *fiber.Ctx) error {
 
 		if _, err := config.DB.Collection("transactions").InsertOne(context.Background(), newTx); err != nil {
 			rollbackDeducted()
+			rollbackClaims()
 			for _, done := range created {
 				_, _ = config.DB.Collection("transactions").DeleteOne(context.Background(), bson.M{"_id": done.ID})
 			}
 			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyimpan pesanan")
 		}
 		created = append(created, newTx)
+		if cl := claims[shopOID]; cl != nil {
+			_, _ = voucherUsagesCol().UpdateOne(context.Background(), bson.M{"_id": cl.UsageID}, bson.M{"$set": bson.M{"transaction_id": txID}})
+		}
 		grandTotal += totalAmount
 		shippingTotal += shippingCost
 	}
@@ -417,7 +486,7 @@ func Checkout(c *fiber.Ctx) error {
 	trackingNos := []string{}
 	for i := range created {
 		if created[i].EscrowStatus == "held" {
-			holdEscrowFunds(created[i], map[primitive.ObjectID]float64{created[i].ShopID: created[i].SubtotalAmount})
+			holdEscrowFunds(created[i], escrowGrossByShop(created[i]))
 		}
 		trackingNos = append(trackingNos, created[i].TrackingNumber)
 		if !req.WaitPayment {
@@ -446,8 +515,9 @@ func holdEscrowFunds(tx model.Transaction, shopSubtotals map[primitive.ObjectID]
 		if shopOID.IsZero() || gross <= 0 {
 			continue
 		}
-		tax := math.Round(gross * PlatformFeeRate)
-		net := gross - tax
+		tax := math.Round(gross * txFeeRate(tx))
+		// yang nanti cair ke penjual: dikurangi komisi dan subsidi gratis ongkir
+		net := gross - tax - shopSubsidyInTx(tx, shopOID)
 
 		_, _ = config.DB.Collection("shops").UpdateOne(
 			ctx,
@@ -463,7 +533,7 @@ func holdEscrowFunds(tx model.Transaction, shopSubtotals map[primitive.ObjectID]
 			GrossAmount:   gross,
 			TaxAmount:     tax,
 			NetAmount:     net,
-			Description:   fmt.Sprintf("Dana ditahan di Escrow Admin untuk pesanan #%s (Pajak platform 2.5%%: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), tax),
+			Description:   fmt.Sprintf("Dana ditahan di Escrow Admin untuk pesanan #%s (Komisi platform %s: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), feePercentText(txFeeRate(tx)), tax),
 			CreatedAt:     primitive.NewDateTimeFromTime(time.Now()),
 		}
 		_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, ledger)
@@ -496,22 +566,19 @@ func releaseEscrowFunds(ctx context.Context, tx model.Transaction) {
 	if tx.EscrowStatus == "released" {
 		return
 	}
-	shopTotals := map[primitive.ObjectID]float64{}
-	for _, item := range tx.Items {
-		if !item.ShopID.IsZero() {
-			shopTotals[item.ShopID] += item.Price * float64(item.Quantity)
-		}
-	}
+	shopTotals := escrowGrossByShop(tx)
 
 	nowDT := primitive.NewDateTimeFromTime(time.Now())
 	for shopOID, gross := range shopTotals {
-		tax := math.Round(gross * PlatformFeeRate)
+		tax := math.Round(gross * txFeeRate(tx))
 		net := gross - tax
+		subsidy := shopSubsidyInTx(tx, shopOID)
+		payout := net - subsidy
 
 		// Pindahkan dari escrow_balance ke balance (saldo aktif yang bisa ditarik penjual)
 		var shop model.Shop
 		_ = config.DB.Collection("shops").FindOne(ctx, bson.M{"_id": shopOID}).Decode(&shop)
-		decEscrow := net
+		decEscrow := payout
 		if shop.EscrowBalance < decEscrow {
 			decEscrow = shop.EscrowBalance
 		}
@@ -521,7 +588,7 @@ func releaseEscrowFunds(ctx context.Context, tx model.Transaction) {
 			bson.M{
 				"$inc": bson.M{
 					"escrow_balance": -decEscrow,
-					"balance":        net,
+					"balance":        payout,
 				},
 			},
 		)
@@ -534,17 +601,32 @@ func releaseEscrowFunds(ctx context.Context, tx model.Transaction) {
 			GrossAmount:   gross,
 			TaxAmount:     tax,
 			NetAmount:     net,
-			Description:   fmt.Sprintf("Pencairan Escrow pesanan #%s ke Saldo Aktif Penjual (Potongan pajak Admin 2.5%%: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), tax),
+			Description:   fmt.Sprintf("Pencairan Escrow pesanan #%s ke Saldo Aktif Penjual (Potongan komisi %s: Rp %.0f)", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), feePercentText(txFeeRate(tx)), tax),
 			CreatedAt:     nowDT,
 		}
 		_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, ledger)
+
+		// Subsidi gratis ongkir dicatat sebagai baris ledger tersendiri supaya transparan
+		if subsidy > 0 {
+			_, _ = config.DB.Collection("wallet_ledgers").InsertOne(ctx, model.WalletLedger{
+				ID:            primitive.NewObjectID(),
+				TransactionID: tx.ID,
+				ShopID:        shopOID,
+				Type:          "shipping_subsidy",
+				GrossAmount:   subsidy,
+				NetAmount:     -subsidy,
+				Description:   fmt.Sprintf("Subsidi gratis ongkir pesanan #%s ditanggung penjual", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:])),
+				CreatedAt:     nowDT,
+			})
+			net = payout
+		}
 
 		if !shop.OwnerID.IsZero() {
 			PushUserNotification(
 				shop.OwnerID,
 				"escrow",
 				"Dana Pesanan Cair ke Saldo Aktif!",
-				fmt.Sprintf("Pembeli telah menerima pesanan #%s. Dana bersih Rp %.0f (setelah pajak platform 2.5%% Rp %.0f) kini masuk ke Saldo Aktif Ruko Anda.", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), net, tax),
+				fmt.Sprintf("Pembeli telah menerima pesanan #%s. Dana bersih Rp %.0f (setelah komisi platform %s Rp %.0f) kini masuk ke Saldo Aktif Ruko Anda.", strings.ToUpper(tx.ID.Hex()[len(tx.ID.Hex())-6:]), net, feePercentText(txFeeRate(tx)), tax),
 				"seller.html",
 			)
 		}
@@ -564,16 +646,17 @@ func refundEscrowAndRestoreStock(ctx context.Context, tx model.Transaction, rest
 		}
 	}
 
+	// Pesanan batal sebelum dikirim: kuota voucher dikembalikan (seperti stok)
+	if restock {
+		releaseVoucherForTx(ctx, tx)
+	}
+
 	if tx.EscrowStatus == "held" {
-		shopTotals := map[primitive.ObjectID]float64{}
-		for _, item := range tx.Items {
-			if !item.ShopID.IsZero() {
-				shopTotals[item.ShopID] += item.Price * float64(item.Quantity)
-			}
-		}
+		shopTotals := escrowGrossByShop(tx)
 		for shopOID, gross := range shopTotals {
-			tax := math.Round(gross * PlatformFeeRate)
-			net := gross - tax
+			tax := math.Round(gross * txFeeRate(tx))
+			// yang ditahan untuk penjual saat dibayar (lihat holdEscrowFunds); subsidi tidak ditagihkan bila refund
+			net := gross - tax - shopSubsidyInTx(tx, shopOID)
 			var shop model.Shop
 			_ = config.DB.Collection("shops").FindOne(ctx, bson.M{"_id": shopOID}).Decode(&shop)
 			decEscrow := net
@@ -679,12 +762,7 @@ func PayTransaction(c *fiber.Ctx) error {
 		return helper.SuccessResponse(c, fiber.StatusOK, "Transaksi sudah terbayar dan diamankan di Escrow", tx)
 	}
 
-	shopSubtotals := map[primitive.ObjectID]float64{}
-	for _, item := range tx.Items {
-		if !item.ShopID.IsZero() {
-			shopSubtotals[item.ShopID] += item.Price * float64(item.Quantity)
-		}
-	}
+	shopSubtotals := escrowGrossByShop(tx)
 	tx.Status = "pending"
 	tx.EscrowStatus = "held"
 	tx.PaymentMethod = method
@@ -743,6 +821,9 @@ func GetPaymentStatus(c *fiber.Ctx) error {
 		"payment_expires_at": tx.PaymentExpiresAt,
 		"paid_at":            tx.PaidAt,
 		"subtotal_amount":    tx.SubtotalAmount,
+		"voucher_code":       tx.VoucherCode,
+		"voucher_discount":   tx.VoucherDiscount,
+		"shipping_subsidy":   tx.ShippingSubsidy,
 		"shipping_cost":      tx.ShippingCost,
 		"platform_fee":       tx.PlatformFee,
 		"seller_net_amount":  tx.SellerNetAmount,
@@ -1015,6 +1096,55 @@ func ComputeOrderSubtotal(t model.Transaction) float64 {
 		return 0
 	}
 	return sub
+}
+
+// OrderGoodsPaid: nilai barang yang benar-benar dibayar pembeli (subtotal dikurangi voucher ruko).
+func OrderGoodsPaid(t model.Transaction) float64 {
+	v := ComputeOrderSubtotal(t) - t.VoucherDiscount
+	if v < 0 {
+		return 0
+	}
+	return v
+}
+
+// shopGrossInTx: dasar escrow & komisi satu ruko pada pesanan = harga barang ruko itu dikurangi
+// voucher ruko itu. Diskon voucher ditanggung penjual, jadi komisi platform 2,5% ikut dihitung
+// dari harga setelah diskon (platform tidak memungut komisi atas uang yang tidak dibayar pembeli).
+func shopGrossInTx(t model.Transaction, shopOID primitive.ObjectID) float64 {
+	var gross float64
+	for _, it := range t.Items {
+		if it.ShopID == shopOID {
+			gross += it.Price * float64(it.Quantity)
+		}
+	}
+	if t.VoucherDiscount > 0 && t.ShopID == shopOID {
+		gross -= t.VoucherDiscount
+	}
+	if gross < 0 {
+		return 0
+	}
+	return gross
+}
+
+// shopSubsidyInTx: subsidi gratis ongkir yang ditanggung ruko ini pada pesanan (0 bila tidak ada).
+func shopSubsidyInTx(t model.Transaction, shopOID primitive.ObjectID) float64 {
+	if t.ShippingSubsidy > 0 && t.ShopID == shopOID {
+		return t.ShippingSubsidy
+	}
+	return 0
+}
+
+// escrowGrossByShop: dasar escrow per ruko untuk satu pesanan (satu-satunya tempat menghitungnya).
+func escrowGrossByShop(t model.Transaction) map[primitive.ObjectID]float64 {
+	out := map[primitive.ObjectID]float64{}
+	for _, it := range t.Items {
+		if !it.ShopID.IsZero() {
+			if _, ok := out[it.ShopID]; !ok {
+				out[it.ShopID] = shopGrossInTx(t, it.ShopID)
+			}
+		}
+	}
+	return out
 }
 
 // userSellsInTx: apakah user ini pemilik salah satu toko yang barangnya ada di pesanan.
@@ -1543,14 +1673,9 @@ func GetWalletSummary(c *fiber.Ctx) error {
 			if t.Status == "cancelled" {
 				continue
 			}
-			var shopGross float64
-			for _, it := range t.Items {
-				if it.ShopID == shopOID {
-					shopGross += it.Price * float64(it.Quantity)
-				}
-			}
-			tax := math.Round(shopGross * PlatformFeeRate)
-			net := shopGross - tax
+			shopGross := shopGrossInTx(t, shopOID)
+			tax := math.Round(shopGross * txFeeRate(t))
+			net := shopGross - tax - shopSubsidyInTx(t, shopOID)
 			if t.Status == "success" || t.EscrowStatus == "released" {
 				calcReleasedGross += shopGross
 				calcTaxPaid += tax
@@ -1577,7 +1702,7 @@ func GetWalletSummary(c *fiber.Ctx) error {
 		return helper.SuccessResponse(c, fiber.StatusOK, "Seller wallet summary retrieved", fiber.Map{
 			"shop_id":             shop.ID,
 			"shop_name":           shop.Name,
-			"platform_fee_rate":   PlatformFeeRate,
+			"platform_fee_rate":   planForShop(ctx, &shop).CommissionRate, // tarif paket saat ini (pesanan lama memakai tarif tersimpan)
 			"escrow_held_balance": calcEscrowHeld,
 			"available_balance":   availableBalance,
 			"total_released_net":  calcReleasedNet,
@@ -1601,16 +1726,16 @@ func GetWalletSummary(c *fiber.Ctx) error {
 		if t.Status == "cancelled" || t.Status == "pending_payment" {
 			continue
 		}
-		sub := ComputeOrderSubtotal(t)
+		sub := OrderGoodsPaid(t)
 		tax := t.PlatformFee
 		if tax <= 0 {
-			tax = math.Round(sub * PlatformFeeRate)
+			tax = math.Round(sub * txFeeRate(t))
 		}
 		totalGMV += t.TotalAmount
 		if t.Status == "success" || t.EscrowStatus == "released" {
 			totalPlatformTaxEarned += tax
 		} else {
-			totalEscrowHeld += (sub - tax)
+			totalEscrowHeld += (sub - tax - t.ShippingSubsidy)
 			totalPendingTax += tax
 			escrowOrderCount++
 		}
@@ -1678,14 +1803,9 @@ func WithdrawSellerBalance(c *fiber.Ctx) error {
 	var calcReleasedNet float64
 	for _, t := range txs {
 		if t.Status == "success" || t.EscrowStatus == "released" {
-			var shopGross float64
-			for _, it := range t.Items {
-				if it.ShopID == shopOID {
-					shopGross += it.Price * float64(it.Quantity)
-				}
-			}
-			tax := math.Round(shopGross * PlatformFeeRate)
-			calcReleasedNet += (shopGross - tax)
+			shopGross := shopGrossInTx(t, shopOID)
+			tax := math.Round(shopGross * txFeeRate(t))
+			calcReleasedNet += (shopGross - tax - shopSubsidyInTx(t, shopOID))
 		}
 	}
 	available := calcReleasedNet - shop.TotalWithdrawn

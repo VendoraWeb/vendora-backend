@@ -131,6 +131,13 @@ func AddProduct(c *fiber.Ctx) error {
 	if msg := sellBlockReason(&shop); msg != "" {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, msg)
 	}
+	// Batas jumlah produk mengikuti paket sewa ruko
+	if plan := planForShop(context.Background(), &shop); plan.MaxProducts > 0 {
+		n, _ := productsCol().CountDocuments(context.Background(), bson.M{"shop_id": shop.ID})
+		if msg := productLimitReason(plan, int(n)); msg != "" {
+			return helper.ErrorResponse(c, fiber.StatusForbidden, msg)
+		}
+	}
 
 	newProduct := model.Product{
 		ID:          primitive.NewObjectID(),
@@ -181,6 +188,15 @@ func AddProduct(c *fiber.Ctx) error {
 	_, err = config.DB.Collection("products").InsertOne(context.Background(), newProduct)
 	if err != nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Failed to create product")
+	}
+
+	// Pengikut ruko diberi tahu ada produk baru (hanya bila ruko sedang tampil di katalog)
+	if effectiveStatus(&shop) == "active" {
+		nctx, ncancel := context.WithTimeout(context.Background(), 8*time.Second)
+		notifyShopFollowers(nctx, shop.ID, "Produk Baru dari "+shop.Name,
+			fmt.Sprintf("%s baru saja menambahkan %s. Lihat sebelum kehabisan!", shop.Name, newProduct.Name),
+			"index.html?p="+newProduct.ID.Hex())
+		ncancel()
 	}
 
 	if newProduct.PromoPrice > 0 {

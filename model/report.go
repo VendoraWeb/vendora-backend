@@ -19,4 +19,3 @@ type Report struct {
 	CreatedAt    primitive.DateTime  `bson:"created_at" json:"created_at"`
 	ResolvedAt   *primitive.DateTime `bson:"resolved_at,omitempty" json:"resolved_at,omitempty"`
 }
-

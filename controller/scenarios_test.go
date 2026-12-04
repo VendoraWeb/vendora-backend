@@ -126,8 +126,10 @@ func TestScenario02_ShopRentalAndStatusLogic(t *testing.T) {
 	if resp.StatusCode != 200 {
 		t.Fatalf("GET /api/rent/quote?days=30 -> %d", resp.StatusCode)
 	}
-	if q := buildQuote(90); q.Total != 1350000 || q.DailyRate != dailyRent {
-		t.Errorf("buildQuote(90) = %+v", q)
+	// Paket bawaan "basic" sama dengan tarif lama: 90 hari = 1.350.000, Rp 15.000/hari, komisi 2,5%
+	basic := defaultPlans(primitive.NewDateTimeFromTime(time.Now()))[0]
+	if q := buildPlanQuote(basic, 90, false); q.Total != 1350000 || q.DailyRate != dailyRent || basic.CommissionRate != PlatformFeeRate {
+		t.Errorf("paket basic berbeda dari tarif lama: %+v", q)
 	}
 	if resp := doJSON(t, app, "GET", "/api/rent/quote?days=0", nil, ""); resp.StatusCode != 400 {
 		t.Errorf("days=0 got %d, want 400", resp.StatusCode)

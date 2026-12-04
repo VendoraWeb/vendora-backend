@@ -110,7 +110,7 @@ func CreateDispute(c *fiber.Ctx) error {
 		Description:   req.Description,
 		Evidence:      req.Evidence,
 		Status:        "open",
-		Amount:        ComputeOrderSubtotal(tx),
+		Amount:        OrderGoodsPaid(tx), // nilai barang setelah voucher (yang dibayar pembeli)
 		CreatedAt:     primitive.NewDateTimeFromTime(time.Now()),
 	}
 	if _, err := config.DB.Collection("disputes").InsertOne(ctx, d); err != nil {
@@ -188,7 +188,7 @@ func ListDisputes(c *fiber.Ctx) error {
 		ship := 0.0
 		tot := d.Amount
 		if err := config.DB.Collection("transactions").FindOne(ctx, bson.M{"_id": d.TransactionID}).Decode(&tx); err == nil {
-			sub = ComputeOrderSubtotal(tx)
+			sub = OrderGoodsPaid(tx)
 			ship = tx.ShippingCost
 			tot = tx.TotalAmount
 			if tot <= 0 {

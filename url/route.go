@@ -49,6 +49,12 @@ func SetupRoutes(app *fiber.App) {
 	controller.EnsureOTPIndexes()
 	controller.EnsureChatIndexes()
 	controller.EnsureSessionIndexes()
+	controller.EnsureReviewIndexes()
+	controller.EnsureVoucherIndexes()
+	controller.EnsureWishlistIndexes()
+	controller.EnsureTierIndexes()
+	controller.EnsureRentalPlans()
+	controller.EnsureAnalyticsIndexes()
 
 	// CORS satu pintu (main.go & api/index.go tidak memasang CORS sendiri)
 	app.Use(cors.New(cors.Config{
@@ -70,6 +76,7 @@ func SetupRoutes(app *fiber.App) {
 	api.Post("/logout", controller.Logout)
 	api.Get("/me", auth, controller.GetMe)
 	api.Get("/user/me", auth, controller.GetMe)
+	api.Get("/me/following", auth, controller.ListFollowing)
 	api.Post("/auth/otp/send", controller.SendOTP)
 	api.Post("/auth/otp/verify", controller.VerifyOTP)
 	api.Post("/auth/reset/start", controller.ResetStart)
@@ -86,9 +93,25 @@ func SetupRoutes(app *fiber.App) {
 
 	// ── Ruko ──
 	api.Get("/shops", controller.ListShops)
+	api.Post("/shops/:id/follow", auth, controller.FollowShop)
+	api.Delete("/shops/:id/follow", auth, controller.UnfollowShop)
+	api.Post("/shops/:id/visit", controller.RecordShopVisit) // penghitung kunjungan harian, tanpa data pengunjung
 	api.Get("/shop/mine", auth, controller.MyShop)
+	// Voucher toko (diskon ditanggung penjual; satu voucher per ruko/pesanan).
+	// Didaftarkan sebelum /shop/:id supaya "vouchers" tidak terbaca sebagai ID ruko.
+	api.Get("/shop/vouchers", seller, controller.ListShopVouchers)
+	api.Post("/shop/vouchers", seller, controller.CreateVoucher)
+	api.Patch("/shop/vouchers/:id", seller, controller.UpdateVoucher)
+	api.Delete("/shop/vouchers/:id", seller, controller.DeleteVoucher)
+	api.Post("/vouchers/validate", auth, controller.ValidateVoucher)
+	// Gratis ongkir ditanggung penjual (subsidi dipotong saat dana cair)
+	api.Patch("/shop/free-shipping", seller, controller.UpdateFreeShipping)
+	api.Get("/shop/tier", seller, controller.MyShopTier) // status badge Toko Terpercaya
+	api.Patch("/shop/theme", seller, controller.UpdateShopTheme) // tampilan ruko (paket dengan fitur kustomisasi)
+	api.Get("/shop/analytics", seller, controller.GetShopAnalytics) // analitik ruko sendiri (paket dengan fitur analitik)
 	api.Get("/shop/:id", controller.GetShop)
 	api.Get("/rent/quote", controller.RentQuote)
+	api.Get("/plans", controller.ListPlans) // paket sewa aktif (admin: ?all=1)
 	api.Post("/shop/rent", seller, controller.RentShop)
 	api.Put("/shop/:id", auth, controller.UpdateShop)
 	api.Put("/shop/:id/renew", auth, controller.RenewShop) // pemilik ruko atau admin (dicek di handler)
@@ -102,6 +125,17 @@ func SetupRoutes(app *fiber.App) {
 	api.Post("/product", seller, controller.AddProduct)
 	api.Put("/product/:id", seller, controller.UpdateProduct)
 	api.Delete("/product/:id", seller, controller.DeleteProduct) // admin atau pemilik ruko produk itu
+
+	// ── Wishlist (produk tersimpan; idempoten, maksimal 200 per pengguna) ──
+	api.Get("/wishlist", auth, controller.ListWishlist)
+	api.Post("/wishlist/:product_id", auth, controller.AddWishlist)
+	api.Delete("/wishlist/:product_id", auth, controller.RemoveWishlist)
+
+	// ── Ulasan & rating (pembeli pesanan selesai; satu ulasan per produk per pesanan) ──
+	api.Get("/products/:id/reviews", controller.ListProductReviews)
+	api.Post("/reviews", auth, controller.CreateReview)
+	api.Get("/reviews/mine", auth, controller.MyReviews)
+	api.Post("/reviews/:id/reply", seller, controller.ReplyReview) // hanya pemilik ruko (dicek di handler)
 
 	// ── Pesanan: checkout, escrow, kurir & pelacakan peta ──
 	api.Get("/couriers", controller.ListCouriers)
@@ -145,6 +179,10 @@ func SetupRoutes(app *fiber.App) {
 	adminAPI.Put("/ticket/:id/reply", controller.ReplyTicket)
 	adminAPI.Get("/reports", controller.ListAdminReports)
 	adminAPI.Put("/report/:id/resolve", controller.ResolveAdminReport)
+	adminAPI.Patch("/reviews/:id/hide", controller.HideReview)
+	adminAPI.Post("/shops/recompute-tiers", controller.RecomputeShopTiers) // juga bisa dipanggil cron harian
+	adminAPI.Post("/plans", controller.CreatePlan)
+	adminAPI.Patch("/plans/:id", controller.UpdatePlan)
 
 	// ── Bantuan (tiket CS) ──
 	api.Post("/tickets", auth, controller.CreateTicket)

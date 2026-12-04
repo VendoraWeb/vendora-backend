@@ -20,7 +20,7 @@ import (
 
 const (
 	maxRentalDays = 365
-	dailyRent     = 15000.0 // tarif sewa ruko virtual per hari (sama untuk semua ruko)
+	dailyRent     = 15000.0 // tarif paket bawaan "basic" per hari (tarif lama sebelum paket bertingkat)
 )
 
 func shopsCol() *mongo.Collection    { return config.DB.Collection("shops") }
@@ -101,17 +101,26 @@ func publicShop(ctx context.Context, s *model.Shop, viewer *model.User) fiber.Ma
 		"approved_at":      s.ApprovedAt,
 		"ship_from":        shipFrom(owner.Address),
 		"owner_avatar":     owner.Avatar,
+		"rating_avg":       s.RatingAvg,
+		"rating_count":     s.RatingCount,
+		"follower_count":   s.FollowerCount,
+		"free_shipping":    freeShippingInfo(s),
+		"tier":             displayTier(s),
+		"theme":            shopThemeForDisplay(ctx, s),
 	}
 	switch {
 	case viewer != nil && isShopOwner(s, viewer.ID):
 		out["raw_status"] = s.Status
 		out["rental_price"] = s.RentalPrice
+		out["plan"] = planSummary(planForShop(ctx, s))
+		out["theme_settings"] = s.Theme // isian mentah untuk editor, tetap ada walau paket turun
 		out["owner_phone"] = owner.Phone
 		out["owner_address"] = owner.Address
 	case isAdmin(viewer):
 		// Admin melihat keuangan sewa, tapi kontak pemilik disamarkan (privasi pengguna)
 		out["raw_status"] = s.Status
 		out["rental_price"] = s.RentalPrice
+		out["plan"] = planSummary(planForShop(ctx, s))
 		out["owner_phone"] = helper.MaskPhone(helper.NormalizePhone(owner.Phone))
 		out["owner_address"] = helper.MaskAddress(owner.Address)
 	}
@@ -120,23 +129,27 @@ func publicShop(ctx context.Context, s *model.Shop, viewer *model.User) fiber.Ma
 
 // ─── Harga sewa ──────────────────────────────────────────────────────────────
 
-type rentQuote struct {
-	Days      int     `json:"days"`
-	DailyRate float64 `json:"daily_rate"`
-	Total     float64 `json:"total"`
-}
-
-func buildQuote(days int) rentQuote {
-	return rentQuote{Days: days, DailyRate: dailyRent, Total: dailyRent * float64(days)}
-}
-
-// GET /api/rent/quote?days=30 — harga sewa ruko (baru maupun perpanjangan).
+// GET /api/rent/quote?days=30&plan=grow&new=1 — harga sewa paket (baru maupun perpanjangan).
+// new=1: sewa pertama; hari uji coba & diskon ikut dihitung bila penjual belum pernah memakainya.
 func RentQuote(c *fiber.Ctx) error {
 	days := c.QueryInt("days", 30)
 	if days < 1 || days > maxRentalDays {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Lama sewa 1–365 hari")
 	}
-	return helper.SuccessResponse(c, fiber.StatusOK, "ok", buildQuote(days))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	plan, err := findPlan(ctx, c.Query("plan"))
+	if err != nil {
+		return helper.ErrorResponse(c, fiber.StatusNotFound, "Paket tidak ditemukan")
+	}
+	first := false
+	if c.Query("new") == "1" {
+		first = true
+		if u := currentUser(c); u != nil {
+			first = trialAvailable(ctx, u.ID)
+		}
+	}
+	return helper.SuccessResponse(c, fiber.StatusOK, "ok", buildPlanQuote(*plan, days, first))
 }
 
 // ─── Sewa ruko baru ──────────────────────────────────────────────────────────
@@ -145,6 +158,7 @@ type RentShopReq struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	RentalDays  int    `json:"rental_days"`
+	Plan        string `json:"plan"` // kode atau ID paket; kosong = paket bawaan
 }
 
 func RentShop(c *fiber.Ctx) error {
@@ -172,19 +186,30 @@ func RentShop(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusConflict, "Nama ruko sudah dipakai. Pilih nama lain.")
 	}
 
-	q := buildQuote(req.RentalDays)
+	plan, err := findPlan(ctx, req.Plan)
+	if err != nil {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Paket sewa tidak tersedia")
+	}
+	shopID := primitive.NewObjectID()
+	// Uji coba dicadangkan atomik dulu (sekali per penjual), baru harga dihitung
+	trial := (plan.TrialDays > 0 || plan.FirstRentDiscountPercent > 0) && claimTrial(ctx, u.ID, shopID, plan.ID)
+	q := buildPlanQuote(*plan, req.RentalDays, trial)
 	now := time.Now()
 	shop := model.Shop{
-		ID:            primitive.NewObjectID(),
+		ID:            shopID,
 		Name:          req.Name,
 		Description:   strings.TrimSpace(req.Description),
 		OwnerID:       u.ID,
 		Status:        "pending", // aktif setelah diverifikasi admin
 		RentalPrice:   q.Total,
-		RentalExpires: primitive.NewDateTimeFromTime(now.AddDate(0, 0, req.RentalDays)),
+		RentalExpires: primitive.NewDateTimeFromTime(now.AddDate(0, 0, q.TotalDays)),
+		PlanID:        plan.ID,
 		CreatedAt:     primitive.NewDateTimeFromTime(now),
 	}
 	if _, err := shopsCol().InsertOne(ctx, shop); err != nil {
+		if trial {
+			_, _ = trialsCol().DeleteOne(ctx, bson.M{"owner_id": u.ID, "shop_id": shopID})
+		}
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal mendaftarkan ruko")
 	}
 	_, _ = usersCol().UpdateOne(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{
@@ -349,6 +374,11 @@ func UpdateShopStatus(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusNotFound, "Ruko tidak ditemukan")
 	}
 	set := bson.M{"status": req.Status}
+	// Ruko ditangguhkan langsung kehilangan badge Toko Terpercaya (dicatat di tier_changes)
+	if req.Status == "suspended" && s.Tier == TierTrusted {
+		set["tier"] = TierStandard
+		recordTierChange(ctx, s, TierTrusted, TierStandard, []string{"Ruko ditangguhkan admin"})
+	}
 	if req.Status == "active" && s.ApprovedAt == nil {
 		now := time.Now()
 		set["approved_at"] = primitive.NewDateTimeFromTime(now)
@@ -404,7 +434,8 @@ func DeleteShop(c *fiber.Ctx) error {
 // ─── Perpanjangan sewa ───────────────────────────────────────────────────────
 
 type RenewShopReq struct {
-	RentalDays int `json:"rental_days"`
+	RentalDays int    `json:"rental_days"`
+	Plan       string `json:"plan"` // opsional: pindah paket saat perpanjang
 }
 
 // RenewShop menambah masa sewa: dari tanggal habis, atau dari hari ini bila sudah lewat.
@@ -423,13 +454,21 @@ func RenewShop(c *fiber.Ctx) error {
 	if !isShopOwner(s, u.ID) && !isAdmin(u) {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Hanya pemilik ruko yang bisa memperpanjang sewa")
 	}
-	q := buildQuote(req.RentalDays)
+	plan := planForShop(ctx, s)
+	if strings.TrimSpace(req.Plan) != "" {
+		p, err := findPlan(ctx, req.Plan)
+		if err != nil {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Paket sewa tidak tersedia")
+		}
+		plan = p
+	}
+	q := buildPlanQuote(*plan, req.RentalDays, false)
 	start := s.RentalExpires.Time()
 	if start.Before(time.Now()) {
 		start = time.Now()
 	}
 	expires := start.AddDate(0, 0, req.RentalDays)
-	set := bson.M{"rental_expires": primitive.NewDateTimeFromTime(expires)}
+	set := bson.M{"rental_expires": primitive.NewDateTimeFromTime(expires), "plan_id": plan.ID}
 	if isShopOwner(s, u.ID) {
 		// Pemilik membayar perpanjangan; perpanjangan oleh admin (mis. kompensasi) gratis
 		set["rental_price"] = s.RentalPrice + q.Total

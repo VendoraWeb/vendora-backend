@@ -41,13 +41,18 @@ type Transaction struct {
 	ShopID          primitive.ObjectID `bson:"shop_id,omitempty" json:"shop_id,omitempty"` // satu pesanan = satu ruko
 
 	// Rincian Keuangan & Escrow (Rekening Bersama Admin)
-	SubtotalAmount  float64             `bson:"subtotal_amount" json:"subtotal_amount"`             // Total harga barang
-	ShippingCost    float64             `bson:"shipping_cost" json:"shipping_cost"`                 // Ongkos kirim kurir
-	PlatformFee     float64             `bson:"platform_fee" json:"platform_fee"`                   // Pajak/biaya layanan platform (2.5%)
-	SellerNetAmount float64             `bson:"seller_net_amount" json:"seller_net_amount"`         // Dana bersih yang cair ke penjual setelah pesanan diterima
-	TotalAmount     float64             `bson:"total_amount" json:"total_amount"`                   // Total yang dibayar pembeli (Subtotal + Ongkir)
-	EscrowStatus    string              `bson:"escrow_status" json:"escrow_status"`                 // unpaid, held (ditahan di Admin), released (cair ke Seller), refunded (kembali ke Buyer)
-	ReleasedAt      *primitive.DateTime `bson:"released_at,omitempty" json:"released_at,omitempty"` // Waktu dana cair ke penjual
+	SubtotalAmount  float64             `bson:"subtotal_amount" json:"subtotal_amount"`                       // Total harga barang
+	VoucherID       primitive.ObjectID  `bson:"voucher_id,omitempty" json:"voucher_id,omitempty"`             // voucher ruko yang dipakai
+	VoucherCode     string              `bson:"voucher_code,omitempty" json:"voucher_code,omitempty"`         // kode voucher (riwayat)
+	VoucherDiscount float64             `bson:"voucher_discount,omitempty" json:"voucher_discount,omitempty"` // potongan voucher, ditanggung penjual
+	ShippingSubsidy float64             `bson:"shipping_subsidy,omitempty" json:"shipping_subsidy,omitempty"` // bagian ongkir yang ditanggung penjual (gratis ongkir)
+	ShippingCost    float64             `bson:"shipping_cost" json:"shipping_cost"`                           // Ongkos kirim kurir
+	CommissionRate  float64             `bson:"commission_rate,omitempty" json:"commission_rate,omitempty"`   // tarif komisi paket saat checkout (kosong = 2,5%)
+	PlatformFee     float64             `bson:"platform_fee" json:"platform_fee"`                             // Pajak/biaya layanan platform (2.5%)
+	SellerNetAmount float64             `bson:"seller_net_amount" json:"seller_net_amount"`                   // Dana bersih yang cair ke penjual setelah pesanan diterima
+	TotalAmount     float64             `bson:"total_amount" json:"total_amount"`                             // Total yang dibayar pembeli (Subtotal - Voucher + Ongkir)
+	EscrowStatus    string              `bson:"escrow_status" json:"escrow_status"`                           // unpaid, held (ditahan di Admin), released (cair ke Seller), refunded (kembali ke Buyer)
+	ReleasedAt      *primitive.DateTime `bson:"released_at,omitempty" json:"released_at,omitempty"`           // Waktu dana cair ke penjual
 
 	// Pembayaran Real-Time & Keamanan
 	PaymentMethod    string              `bson:"payment_method,omitempty" json:"payment_method,omitempty"`         // QRIS, VA_BCA, VA_MANDIRI, CARD, EWALLET

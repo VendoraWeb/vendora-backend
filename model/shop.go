@@ -17,5 +17,17 @@ type Shop struct {
 	Lat            float64             `bson:"lat,omitempty" json:"lat,omitempty"`                         // Koordinat peta asal toko
 	Lng            float64             `bson:"lng,omitempty" json:"lng,omitempty"`
 	ApprovedAt     *primitive.DateTime `bson:"approved_at,omitempty" json:"approved_at,omitempty"`
-	CreatedAt      primitive.DateTime  `bson:"created_at" json:"created_at"`
+	RatingAvg      float64             `bson:"rating_avg,omitempty" json:"rating_avg,omitempty"`     // rata-rata semua ulasan produk ruko ini (turunan)
+	RatingCount    int                 `bson:"rating_count,omitempty" json:"rating_count,omitempty"` // jumlah ulasan yang tampil
+	// Gratis ongkir ditanggung penjual: subsidi = min(ongkir, FreeShippingMaxSubsidy) bila
+	// belanja (setelah voucher) >= FreeShippingMinOrder. Dipotong dari pendapatan saat dana cair.
+	FreeShippingEnabled    bool                `bson:"free_shipping_enabled,omitempty" json:"free_shipping_enabled,omitempty"`
+	FreeShippingMinOrder   float64             `bson:"free_shipping_min_order,omitempty" json:"free_shipping_min_order,omitempty"`
+	FreeShippingMaxSubsidy float64             `bson:"free_shipping_max_subsidy,omitempty" json:"free_shipping_max_subsidy,omitempty"`
+	Theme                  *ShopTheme          `bson:"theme,omitempty" json:"theme,omitempty"`     // tampilan ruko (fitur paket "customization")
+	PlanID                 primitive.ObjectID  `bson:"plan_id,omitempty" json:"plan_id,omitempty"` // paket sewa (kosong = paket bawaan)
+	Tier                   string              `bson:"tier,omitempty" json:"tier,omitempty"`       // standar | terpercaya (lihat controller/tier.go)
+	TierUpdatedAt          *primitive.DateTime `bson:"tier_updated_at,omitempty" json:"tier_updated_at,omitempty"`
+	FollowerCount          int                 `bson:"follower_count,omitempty" json:"follower_count,omitempty"` // jumlah pengikut (diperbarui atomik)
+	CreatedAt              primitive.DateTime  `bson:"created_at" json:"created_at"`
 }
