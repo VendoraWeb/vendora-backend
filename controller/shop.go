@@ -113,7 +113,8 @@ func publicShop(ctx context.Context, s *model.Shop, viewer *model.User) fiber.Ma
 		out["raw_status"] = s.Status
 		out["rental_price"] = s.RentalPrice
 		out["plan"] = planSummary(planForShop(ctx, s))
-		out["theme_settings"] = s.Theme // isian mentah untuk editor, tetap ada walau paket turun
+		out["theme_settings"] = s.Theme                       // isian mentah untuk editor, tetap ada walau paket turun
+		out["payout_account"] = maskedPayout(s.PayoutAccount) // hanya nomor tersamar
 		out["owner_phone"] = owner.Phone
 		out["owner_address"] = owner.Address
 	case isAdmin(viewer):
@@ -262,7 +263,9 @@ func MyShop(c *fiber.Ctx) error {
 	if err != nil || !isShopOwner(s, u.ID) {
 		return helper.SuccessResponse(c, fiber.StatusOK, "Belum punya ruko", nil)
 	}
-	return helper.SuccessResponse(c, fiber.StatusOK, "ok", publicShop(ctx, s, u))
+	out := publicShop(ctx, s, u)
+	out["onboarding"] = shopOnboarding(ctx, s) // daftar langkah awal penjual (Fase 2.4)
+	return helper.SuccessResponse(c, fiber.StatusOK, "ok", out)
 }
 
 // GET /api/shop/:id — detail satu ruko berdasarkan ID.

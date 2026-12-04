@@ -13,8 +13,8 @@ import (
 // Asal (origin) frontend yang boleh memanggil API. Bisa ditambah lewat env CORS_ORIGINS (pisahkan koma).
 func allowedOriginSet() map[string]bool {
 	set := map[string]bool{
-		"https://vendorashop.my.id":             true,
-		"https://www.vendorashop.my.id":         true,
+		"https://vendorashop.my.id":              true,
+		"https://www.vendorashop.my.id":          true,
 		"https://vendora-frontend-nu.vercel.app": true,
 	}
 	if extra := strings.TrimSpace(os.Getenv("CORS_ORIGINS")); extra != "" {
@@ -106,9 +106,10 @@ func SetupRoutes(app *fiber.App) {
 	api.Post("/vouchers/validate", auth, controller.ValidateVoucher)
 	// Gratis ongkir ditanggung penjual (subsidi dipotong saat dana cair)
 	api.Patch("/shop/free-shipping", seller, controller.UpdateFreeShipping)
-	api.Get("/shop/tier", seller, controller.MyShopTier) // status badge Toko Terpercaya
-	api.Patch("/shop/theme", seller, controller.UpdateShopTheme) // tampilan ruko (paket dengan fitur kustomisasi)
-	api.Get("/shop/analytics", seller, controller.GetShopAnalytics) // analitik ruko sendiri (paket dengan fitur analitik)
+	api.Get("/shop/tier", seller, controller.MyShopTier)                      // status badge Toko Terpercaya
+	api.Patch("/shop/theme", seller, controller.UpdateShopTheme)              // tampilan ruko (paket dengan fitur kustomisasi)
+	api.Patch("/shop/payout-account", seller, controller.UpdatePayoutAccount) // rekening penarikan (simulasi), hanya nomor tersamar yang dikembalikan
+	api.Get("/shop/analytics", seller, controller.GetShopAnalytics)           // analitik ruko sendiri (paket dengan fitur analitik)
 	api.Get("/shop/:id", controller.GetShop)
 	api.Get("/rent/quote", controller.RentQuote)
 	api.Get("/plans", controller.ListPlans) // paket sewa aktif (admin: ?all=1)

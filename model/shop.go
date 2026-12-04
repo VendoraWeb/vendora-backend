@@ -28,6 +28,17 @@ type Shop struct {
 	PlanID                 primitive.ObjectID  `bson:"plan_id,omitempty" json:"plan_id,omitempty"` // paket sewa (kosong = paket bawaan)
 	Tier                   string              `bson:"tier,omitempty" json:"tier,omitempty"`       // standar | terpercaya (lihat controller/tier.go)
 	TierUpdatedAt          *primitive.DateTime `bson:"tier_updated_at,omitempty" json:"tier_updated_at,omitempty"`
-	FollowerCount          int                 `bson:"follower_count,omitempty" json:"follower_count,omitempty"` // jumlah pengikut (diperbarui atomik)
-	CreatedAt              primitive.DateTime  `bson:"created_at" json:"created_at"`
+	// Rekening penarikan penjual (simulasi). json:"-" supaya nomor lengkap tidak pernah ikut
+	// terserialisasi dari model mentah (publik/admin); pemilik hanya menerima versi tersamar.
+	PayoutAccount *PayoutAccount     `bson:"payout_account,omitempty" json:"-"`
+	FollowerCount int                `bson:"follower_count,omitempty" json:"follower_count,omitempty"` // jumlah pengikut (diperbarui atomik)
+	CreatedAt     primitive.DateTime `bson:"created_at" json:"created_at"`
+}
+
+// PayoutAccount adalah tujuan pencairan Saldo Aktif penjual. Penarikan masih simulasi.
+type PayoutAccount struct {
+	BankName      string              `bson:"bank_name" json:"bank_name"`
+	AccountNumber string              `bson:"account_number" json:"-"` // hanya dipakai server saat penarikan
+	AccountHolder string              `bson:"account_holder" json:"account_holder"`
+	UpdatedAt     *primitive.DateTime `bson:"updated_at,omitempty" json:"updated_at,omitempty"`
 }

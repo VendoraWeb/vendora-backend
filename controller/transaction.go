@@ -1792,6 +1792,15 @@ func WithdrawSellerBalance(c *fiber.Ctx) error {
 	if shop.OwnerID != user.ID {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Hanya pemilik ruko yang bisa menarik saldo")
 	}
+	// Tujuan penarikan: isian di body (alur lama) atau rekening tersimpan di ruko (Fase 2.4).
+	// Penarikan tetap simulasi; perhitungan saldo di bawah tidak berubah.
+	if strings.TrimSpace(req.BankName) == "" && strings.TrimSpace(req.AccountNumber) == "" {
+		if shop.PayoutAccount == nil || shop.PayoutAccount.AccountNumber == "" {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Atur rekening penarikan dulu di dasbor penjual")
+		}
+		req.BankName = shop.PayoutAccount.BankName
+		req.AccountNumber = shop.PayoutAccount.AccountNumber
+	}
 
 	// Hitung saldo tersedia yang sudah released
 	cursor, _ := config.DB.Collection("transactions").Find(ctx, bson.M{"items.shop_id": shopOID})
