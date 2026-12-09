@@ -40,7 +40,7 @@ func TestScenario22_RentalPlans(t *testing.T) {
 	// ── Sewa pertama dengan uji coba ──
 	rent := func(plan string) map[string]interface{} {
 		t.Helper()
-		st, body, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko Paket " + plan, "description": "Uji paket", "rental_days": 30, "plan": plan}, sellerTok)
+		st, body, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko Paket " + plan, "description": "Uji paket", "rental_days": 30, "plan": plan}, sellerTok)
 		if st != 201 {
 			t.Fatalf("rent %s -> %d: %s", plan, st, raw)
 		}

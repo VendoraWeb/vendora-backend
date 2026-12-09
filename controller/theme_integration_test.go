@@ -13,7 +13,7 @@ func TestScenario23_ShopTheme(t *testing.T) {
 	_, adminTok := registerAndLogin(t, app, db, "Admin Tema", "admin.tm@test.vendora.id", "08180000001", "AdminPass123!", "admin")
 	_, sellerTok := registerAndLogin(t, app, db, "Penjual Tema", "seller.tm@test.vendora.id", "08180000002", "SellerPass123!", "seller")
 
-	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko Tema", "description": "Uji tema", "rental_days": 30, "plan": "basic"}, sellerTok)
+	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko Tema", "description": "Uji tema", "rental_days": 30, "plan": "basic"}, sellerTok)
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 

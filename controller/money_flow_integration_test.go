@@ -26,7 +26,7 @@ func TestScenario26_MoneyFlow(t *testing.T) {
 	_, sellerTok := registerAndLogin(t, app, db, "Penjual Dana", "seller.dana@test.vendora.id", "08200000002", "SellerPass123!", "seller")
 	_, buyerTok := registerAndLogin(t, app, db, "Pembeli Dana", "buyer.dana@test.vendora.id", "08200000003", "BuyerPass123!", "buyer")
 
-	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko Alur Dana", "description": "Uji alur dana", "rental_days": 30, "plan": "basic"}, sellerTok)
+	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko Alur Dana", "description": "Uji alur dana", "rental_days": 30, "plan": "basic"}, sellerTok)
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	shopOID, _ := primitive.ObjectIDFromHex(shopID)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)

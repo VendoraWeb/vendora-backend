@@ -16,7 +16,7 @@ func TestScenario17_ReviewsAndRatings(t *testing.T) {
 	_, buyerTok := registerAndLogin(t, app, db, "Budi Santoso", "buyer.rv@test.vendora.id", "08120000003", "BuyerPass123!", "buyer")
 	_, otherTok := registerAndLogin(t, app, db, "Orang Lain", "other.rv@test.vendora.id", "08120000004", "OtherPass123!", "buyer")
 
-	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{
+	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik",
 		"name": "Ruko Ulasan", "description": "Ruko uji ulasan", "rental_days": 30,
 	}, sellerTok)
 	if st != 201 {

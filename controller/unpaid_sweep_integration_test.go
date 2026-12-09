@@ -26,7 +26,7 @@ func TestScenario27_ExpiredUnpaidSweep(t *testing.T) {
 	buyerID, buyerTok := registerAndLogin(t, app, db, "Pembeli Sapu", "buyer.sapu@test.vendora.id", "08270000003", "BuyerPass123!", "buyer")
 	buyerOID, _ := primitive.ObjectIDFromHex(buyerID)
 
-	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko Sapu", "description": "Uji penyapu", "rental_days": 30, "plan": "basic"}, sellerTok)
+	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko Sapu", "description": "Uji penyapu", "rental_days": 30, "plan": "basic"}, sellerTok)
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 

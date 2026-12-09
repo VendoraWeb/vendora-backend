@@ -12,6 +12,7 @@ tmp*
 *.test
 
 # Output of go coverage
+coverage
 *.out
 coverage.html
 output.txt

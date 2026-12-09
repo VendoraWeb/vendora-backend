@@ -3,13 +3,18 @@ package controller
 import (
 	"bytes"
 	"encoding/base64"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
 	"strings"
 	"testing"
+	"time"
 
+	"vendora/chathub"
 	"vendora/model"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 func tinyPNG(t *testing.T) []byte {
@@ -82,5 +87,49 @@ func TestCleanOptions(t *testing.T) {
 	}
 	if _, msg := cleanOptions([]model.OptionGroup{{Name: "Paket", Values: []model.OptionValue{{Label: "Diskon", PriceDelta: -200000}}}}, 100000); msg == "" {
 		t.Error("tambahan harga yang membuat harga minus seharusnya ditolak")
+	}
+}
+
+func TestChatEditWindowAndWSErrorMapping(t *testing.T) {
+	t.Setenv("CHAT_EDIT_WINDOW_MINUTES", "")
+	if got := ChatEditWindow(); got != chathub.DefaultEditWindow {
+		t.Fatalf("default ChatEditWindow = %v, want %v", got, chathub.DefaultEditWindow)
+	}
+	t.Setenv("CHAT_EDIT_WINDOW_MINUTES", "30")
+	if got := ChatEditWindow(); got != 30*time.Minute {
+		t.Fatalf("custom ChatEditWindow = %v, want 30m", got)
+	}
+	t.Setenv("CHAT_EDIT_WINDOW_MINUTES", "-5")
+	if got := ChatEditWindow(); got != chathub.DefaultEditWindow {
+		t.Fatalf("invalid negative ChatEditWindow = %v, want default", got)
+	}
+
+	codes := map[error]string{
+		fiber.ErrUnauthorized:           "unauthorized",
+		fiber.ErrForbidden:              "forbidden",
+		fiber.ErrNotFound:               "not_found",
+		chathub.ErrChatLockedDispute:    "chat_locked_dispute",
+		chathub.ErrNotMessageOwner:      "not_owner",
+		chathub.ErrMessageDeleted:       "already_deleted",
+		chathub.ErrAutoMessageImmutable: "immutable_message",
+		chathub.ErrEditWindowExpired:    "edit_window_expired",
+		chathub.ErrProfanityDetected:    "profanity_blocked",
+		chathub.ErrEmptyMessage:         "bad_request",
+		chathub.ErrTooManyConnections:   "too_many_connections",
+		errors.New("unexpected"):        "server_error",
+	}
+	for err, want := range codes {
+		if got, _ := wsErrorCode(err); got != want {
+			t.Errorf("wsErrorCode(%v) = %q, want %q", err, got, want)
+		}
+	}
+
+	cache := newRecentBroadcastCache()
+	if cache.Seen("k1") {
+		t.Fatal("unmarked key should not be seen")
+	}
+	cache.Mark("k1")
+	if !cache.Seen("k1") {
+		t.Fatal("marked key should be seen")
 	}
 }

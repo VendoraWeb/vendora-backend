@@ -13,6 +13,12 @@ Backend REST API untuk platform e-commerce **Vendora** (sewa ruko virtual, katal
 ```text
 backend/
 ├── api/index.go              # Entrypoint Vercel Serverless (Fiber adaptor + BodyLimit 10 MB + recover)
+├── chathub/                  # Inti hub WebSocket "1 server untuk semua" (Hub RWMutex, protokol frame JSON, aturan murni)
+├── cmd/
+│   ├── chatserver/main.go    # Server WebSocket chat terpisah (always-on, Render/Railway/lokal, berbagi sesi & MongoDB)
+│   └── migrate/main.go       # Utilitas migrasi data
+├── Dockerfile.chatserver     # Container build server chat terpisah
+├── render.yaml               # Blueprint deploy server chat ke Render
 ├── main.go                   # Entrypoint server lokal + AutoCompleteWorker
 ├── config/db.go              # Koneksi MongoDB, loader .env lokal, dan seed akun demo
 ├── url/
@@ -83,7 +89,70 @@ backend/
 | | `POST /api/reports`, `GET /api/admin/reports`, `PUT /api/admin/report/:id/resolve` | Publik / Admin | Laporan pelanggaran produk/toko & penyelesaian moderator |
 | **Alur Dana (Escrow)** | `POST /api/payment/:id/pay`, `POST /api/transaction/:id/confirm-received`, `PUT /api/transaction/:id/status`, `POST /api/disputes`, `PUT /api/dispute/:id/resolve`, `GET /api/wallet/summary` | Pembeli / Penjual / Admin | Dokumentasi lengkap di [`docs/ALUR_DANA.md`](docs/ALUR_DANA.md): status `unpaid → held → released/refunded`, ledger per kejadian, rumus voucher & gratis ongkir. Periode di `controller/escrow_periods.go`: batas bayar 15 menit, konfirmasi penjual 24 jam (env `PENDING_CONFIRM_TIMEOUT_HOURS`), auto-selesai **7 hari** (env `AUTO_COMPLETE_HOURS`) yang juga menjadi periode retur/komplain. Pesanan belum dibayar yang lewat batas bayar dibatalkan otomatis oleh penyapu lazy di `GET /api/products` / `GET /api/transactions` |
 | **Chat & Notifikasi** | `POST /api/chat/send`, `GET /api/chat/history`, `GET /api/chat/inbox`, `GET /api/chat/unread`, `POST /api/chat/read`, `GET /api/chat/media/:id` | Auth / Media | Pesan teks + foto (max 3 MB), inbox & status baca |
+| | `WS /ws` (`cmd/chatserver`), `GET /api/chat/room/history`, `POST /api/chat/room/send`, `PATCH/DELETE /api/chat/messages/:id` | Auth (RBAC ruang) | Chat real-time 1 server (Grup Pemilik Ruko, Ruang Sengketa 3 Pihak, DM), presence online, reply, edit & soft-delete terkunci saat sengketa |
 | | `GET /api/notifications`, `POST /api/notifications`, `PUT /api/notifications/:id/read`, `PUT /api/notifications/read-all` | Auth | Baca, buat promo/pengumuman, tandai dibaca |
+
+---
+
+## Chat Real-Time ("1 Server untuk Semua")
+
+Modul chat Vendora menggabungkan pola arsitektur **Netpro Modul 8** (satu server pusat melayani banyak client bersamaan) dengan kebutuhan e-commerce ruko virtual dan escrow. Server chat berjalan sebagai proses Go terpisah (`cmd/chatserver`) yang **berbagi MongoDB Atlas dan koleksi `sessions` yang sama** dengan backend REST Vercel; bila server WebSocket belum aktif, browser otomatis memakai *fallback* polling REST.
+
+### Pemetaan Konsep Netpro Modul 8 ke Web
+
+| Netpro Modul 8 (Python / Tkinter) | Implementasi di Vendora (Go / Web) |
+|---|---|
+| Socket TCP | WebSocket (`github.com/gorilla/websocket`) pada endpoint `/ws` |
+| Satu thread per client | Satu goroutine baca + satu goroutine `WritePump` per koneksi |
+| `clients` dict + `RLock` | `chathub.Hub` dengan peta ruang + `sync.RWMutex` |
+| Broadcast: salin daftar dalam lock, kirim di luar lock | `Hub.Broadcast`: snapshot `[]*Client` di dalam `RLock`, enqueue non-blocking di luar lock (antrean terbatas 64 frame agar client lambat tidak menahan client lain) |
+| Framing UTF-8 + newline & perintah `/users`, `/error` | Satu frame JSON per pesan dengan field `type` (`auth`, `join`, `send`, `edit`, `delete`, `read`, `typing`, `presence`, `ack`, `error`) |
+| Nickname unik | Identitas diverifikasi dari sesi login (`sessions` SHA-256) lewat frame `auth` pertama — **tanpa** menaruh token di URL |
+| `log_chat.txt` | Koleksi `messages` di MongoDB (didukung Change Stream + fallback sync ruang aktif untuk pesan foto dari REST) |
+| Tkinter GUI | Dock chat HTML/JS (`frontend/js/controller/chat.js`) |
+
+### Diagram Alur & Ruang Chat
+
+```text
+Browser (Pembeli / Penjual / Admin)
+   ├── WebSocket /ws ──► cmd/chatserver (1 proses, chathub.Hub in-memory)
+   │                        ├─ Frame 1: {"type":"auth","token":"vdr_..."} → verifikasi SHA-256 ke sessions
+   │                        ├─ Ruang 1: group:community     (Forum Komunitas Vendora: Pembeli + Penjual + Admin)
+   │                        ├─ Ruang 2: group:owners        (Grup Pemilik Ruko: khusus Seller + Admin)
+   │                        ├─ Ruang 3: conv:<shop>:<buyer> (DM Pembeli ↔ Penjual)
+   │                        └─ Ruang 4: conv:<shop>:<buyer> (Ruang Sengketa 3 Pihak: Admin boleh masuk hanya saat status sengketa "open")
+   └── REST Fallback ──► Backend Vercel (/api/chat/*) ──► MongoDB Atlas (messages, chat_media, disputes)
+                                                              ▲
+                                               Change Stream / fallback sync
+```
+
+> **Aturan Bukti Sengketa:** Begitu sengketa dibuka pada percakapan `(shop_id, buyer_id)`, seluruh aksi `edit` dan `delete` di percakapan tersebut dikunci (`chat_locked_dispute`) dan riwayat audit (`edit_history`, `original_text`) disimpan di MongoDB tanpa diekspos ke klien biasa. *(Catatan jujur: mekanisme penguncian edit/hapus chat otomatis saat sengketa escrow dibuka tidak ditemukan padanan langsung dalam pencarian ini dan masih perlu verifikasi lanjutan.)*
+
+### Tabel CRUD Fitur Chat
+
+| Operasi CRUD | Aksi di Vendora | Jalur WebSocket / Endpoint REST | Aturan Bisnis Server |
+|---|---|---|---|
+| **Create** | Kirim pesan teks, balas pesan (`reply_to`), kirim foto (maks. 3 MB), salam otomatis & pesan sistem sengketa | Frame `send` / `POST /api/chat/room/send` / `POST /api/chat/send` | Maks. 2.000 karakter, verifikasi target `reply_to` berada di ruang yang sama, hak akses ruang dicek di server |
+| **Read** | Baca riwayat ruang, kotak masuk pembeli/penjual, penghitung belum dibaca, daftar pengguna online (`presence`) | Frame `join` (`presence`) / `GET /api/chat/room/history`, `/chat/history`, `/chat/inbox`, `/chat/unread`, `/chat/media/:id` | Buyer ditolak dari `group:owners`; Admin hanya dapat bergabung ke percakapan yang memiliki sengketa `open` |
+| **Update** | Edit isi pesan & tandai pesan dibaca (centang biru) | Frame `edit`, `read` / `PATCH /api/chat/messages/:id`, `POST /api/chat/read` | Hanya pengirim asli dalam batas waktu 15 menit (`CHAT_EDIT_WINDOW_MINUTES`), teks lama dicatat ke `edit_history`, ditolak saat terkunci sengketa |
+| **Delete** | Hapus lunak (*soft delete*) pesan | Frame `delete` / `DELETE /api/chat/messages/:id` | Teks tampil sebagai `"Pesan telah dihapus"`, isi asli disimpan pada `original_text` untuk audit, ditolak saat terkunci sengketa |
+
+### Menjalankan Server Chat Lokal & Variabel Lingkungan
+
+```powershell
+# Terminal 1: Backend REST (port 8081)
+go run .
+
+# Terminal 2: Server WebSocket Chat "1 Server untuk Semua" (port 8082)
+go run ./cmd/chatserver
+```
+
+Variabel lingkungan `cmd/chatserver` (lihat `.env.example` untuk template, jangan pernah commit `.env`):
+- `MONGO_URI` & `DB_NAME`: database MongoDB Atlas yang sama dengan backend REST
+- `CHAT_PORT` (cadangan `PORT`, bawaan `8082`): port server WebSocket (`/ws` & `/health`)
+- `CORS_ORIGINS`: daftar origin tambahan yang diizinkan pada pemeriksaan Origin WebSocket
+- `CHAT_MAX_CONNS_PER_USER` (bawaan `5`): batas koneksi WebSocket bersamaan per akun
+- `CHAT_EDIT_WINDOW_MINUTES` (bawaan `15`): batas menit edit/hapus pesan sebelum sengketa
 
 ---
 
@@ -115,7 +184,7 @@ go test -v -cover ./...
 Menjalankan seluruh **16 skenario** termasuk Skenario 11–16 pada **database sementara terisolasi (`vdr_test_*`)** yang otomatis dihapus saat tes selesai (dilindungi *safety guard* agar tidak pernah menyentuh database produksi `vendora_db`):
 ```powershell
 $env:VENDORA_INTEGRATION_TEST = "1"
-go test -v -count=1 -coverpkg "./controller,./helper,./model,./url" -coverprofile "coverage.out" ./controller ./helper ./model ./url
+go test -count=1 -timeout 30m -coverpkg "./chathub,./controller,./helper,./model,./url" -coverprofile "coverage.out" ./chathub ./controller ./helper ./model ./url
 go tool cover -func coverage.out
 go tool cover -html coverage.out -o coverage.html
 ```

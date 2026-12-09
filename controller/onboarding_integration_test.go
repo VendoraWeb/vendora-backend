@@ -47,7 +47,7 @@ func TestScenario25_SellerOnboarding(t *testing.T) {
 	}
 	rent := func(tok, name, plan string) string {
 		t.Helper()
-		st, b, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": name, "description": "Uji onboarding", "rental_days": 30, "plan": plan}, tok)
+		st, b, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": name, "description": "Uji onboarding", "rental_days": 30, "plan": plan}, tok)
 		if st != 201 {
 			t.Fatalf("rent %s -> %d: %s", name, st, raw)
 		}

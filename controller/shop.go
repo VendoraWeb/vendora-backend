@@ -106,12 +106,14 @@ func publicShop(ctx context.Context, s *model.Shop, viewer *model.User) fiber.Ma
 		"follower_count":   s.FollowerCount,
 		"free_shipping":    freeShippingInfo(s),
 		"tier":             displayTier(s),
+		"category":         s.Category,
 		"theme":            shopThemeForDisplay(ctx, s),
 	}
 	switch {
 	case viewer != nil && isShopOwner(s, viewer.ID):
 		out["raw_status"] = s.Status
 		out["rental_price"] = s.RentalPrice
+		out["price_multiplier"] = s.PriceMultiplier
 		out["plan"] = planSummary(planForShop(ctx, s))
 		out["theme_settings"] = s.Theme                       // isian mentah untuk editor, tetap ada walau paket turun
 		out["payout_account"] = maskedPayout(s.PayoutAccount) // hanya nomor tersamar
@@ -150,16 +152,31 @@ func RentQuote(c *fiber.Ctx) error {
 			first = trialAvailable(ctx, u.ID)
 		}
 	}
-	return helper.SuccessResponse(c, fiber.StatusOK, "ok", buildPlanQuote(*plan, days, first))
+	q := buildPlanQuote(*plan, days, first)
+	// category=…: harga adaptif kuota kategori (ruko milik penanya sendiri tidak dihitung)
+	if cat := normalizeCategory(c.Query("category")); cat != "" {
+		if !validQuotaCategory(cat) {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Kategori tidak dikenal")
+		}
+		own := primitive.NilObjectID
+		if u := currentUser(c); u != nil {
+			own = u.ShopID
+		}
+		q = ApplyMultiplier(q, quoteMultiplier(ctx, cat, own))
+		q.Category = cat
+	}
+	return helper.SuccessResponse(c, fiber.StatusOK, "ok", q)
 }
 
 // ─── Sewa ruko baru ──────────────────────────────────────────────────────────
 
 type RentShopReq struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	RentalDays  int    `json:"rental_days"`
-	Plan        string `json:"plan"` // kode atau ID paket; kosong = paket bawaan
+	Name        string  `json:"name"`
+	Description string  `json:"description"`
+	RentalDays  int     `json:"rental_days"`
+	Plan        string  `json:"plan"`         // kode atau ID paket; kosong = paket bawaan
+	Category    string  `json:"category"`     // wajib; kunci kategori (tidak bisa diubah setelah sewa)
+	QuotedTotal float64 `json:"quoted_total"` // opsional: total yang dilihat penjual; 409 bila harga server lebih mahal
 }
 
 func RentShop(c *fiber.Ctx) error {
@@ -170,6 +187,10 @@ func RentShop(c *fiber.Ctx) error {
 	req.Name = strings.TrimSpace(req.Name)
 	if req.Name == "" || req.RentalDays < 1 || req.RentalDays > maxRentalDays {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Nama ruko wajib diisi dan lama sewa 1–365 hari")
+	}
+	req.Category = normalizeCategory(req.Category)
+	if !validQuotaCategory(req.Category) {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pilih kategori ruko yang valid")
 	}
 	u := currentUser(c)
 	if u.Role != "seller" {
@@ -191,28 +212,53 @@ func RentShop(c *fiber.Ctx) error {
 	if err != nil {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Paket sewa tidak tersedia")
 	}
+	// Kuota kategori (K1) & pengali harga (K2). Penjual baru belum punya tier, jadi selalu
+	// memakai kapasitas toko biasa; kursi cadangan (K3) hanya berlaku saat perpanjangan.
+	seat, quota := newRentSeat(ctx, req.Category)
+	if !seat.Allowed {
+		return helper.ErrorResponse(c, fiber.StatusConflict, categoryFullMsg(req.Category))
+	}
 	shopID := primitive.NewObjectID()
 	// Uji coba dicadangkan atomik dulu (sekali per penjual), baru harga dihitung
 	trial := (plan.TrialDays > 0 || plan.FirstRentDiscountPercent > 0) && claimTrial(ctx, u.ID, shopID, plan.ID)
-	q := buildPlanQuote(*plan, req.RentalDays, trial)
-	now := time.Now()
-	shop := model.Shop{
-		ID:            shopID,
-		Name:          req.Name,
-		Description:   strings.TrimSpace(req.Description),
-		OwnerID:       u.ID,
-		Status:        "pending", // aktif setelah diverifikasi admin
-		RentalPrice:   q.Total,
-		RentalExpires: primitive.NewDateTimeFromTime(now.AddDate(0, 0, q.TotalDays)),
-		PlanID:        plan.ID,
-		CreatedAt:     primitive.NewDateTimeFromTime(now),
-	}
-	if _, err := shopsCol().InsertOne(ctx, shop); err != nil {
+	undoTrial := func() {
 		if trial {
 			_, _ = trialsCol().DeleteOne(ctx, bson.M{"owner_id": u.ID, "shop_id": shopID})
 		}
+	}
+	q := ApplyMultiplier(buildPlanQuote(*plan, req.RentalDays, trial), seat.Multiplier)
+	q.Category = req.Category
+	if priceChanged(req.QuotedTotal, q.Total) {
+		undoTrial()
+		return helper.ErrorResponse(c, fiber.StatusConflict, "Harga berubah, muat ulang")
+	}
+	now := time.Now()
+	shop := model.Shop{
+		ID:              shopID,
+		Name:            req.Name,
+		Description:     strings.TrimSpace(req.Description),
+		OwnerID:         u.ID,
+		Status:          "pending", // aktif setelah diverifikasi admin
+		RentalPrice:     q.Total,
+		RentalExpires:   primitive.NewDateTimeFromTime(now.AddDate(0, 0, q.TotalDays)),
+		PlanID:          plan.ID,
+		Category:        req.Category,
+		PriceMultiplier: q.Multiplier,
+		BaseRentalPrice: q.BaseTotal,
+		CreatedAt:       primitive.NewDateTimeFromTime(now),
+	}
+	if _, err := shopsCol().InsertOne(ctx, shop); err != nil {
+		undoTrial()
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal mendaftarkan ruko")
 	}
+	// Verifikasi peringkat setelah insert: bila kalah berebut kursi terakhir, batalkan ruko
+	// yang baru saja dibuat (belum tertaut ke akun) dan uji cobanya.
+	if !verifyNewSeat(ctx, req.Category, quota, shopID) {
+		_, _ = shopsCol().DeleteOne(ctx, bson.M{"_id": shopID, "owner_id": u.ID})
+		undoTrial()
+		return helper.ErrorResponse(c, fiber.StatusConflict, categoryFullMsg(req.Category))
+	}
+	_, _ = categoryWaitlistCol().DeleteOne(ctx, bson.M{"category": req.Category, "user_id": u.ID})
 	_, _ = usersCol().UpdateOne(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{
 		"has_shop": true, "shop_id": shop.ID, "shop_name": shop.Name}})
 
@@ -437,8 +483,9 @@ func DeleteShop(c *fiber.Ctx) error {
 // ─── Perpanjangan sewa ───────────────────────────────────────────────────────
 
 type RenewShopReq struct {
-	RentalDays int    `json:"rental_days"`
-	Plan       string `json:"plan"` // opsional: pindah paket saat perpanjang
+	RentalDays  int     `json:"rental_days"`
+	Plan        string  `json:"plan"`         // opsional: pindah paket saat perpanjang
+	QuotedTotal float64 `json:"quoted_total"` // opsional: 409 bila harga server lebih mahal
 }
 
 // RenewShop menambah masa sewa: dari tanggal habis, atau dari hari ini bila sudah lewat.
@@ -466,15 +513,34 @@ func RenewShop(c *fiber.Ctx) error {
 		plan = p
 	}
 	q := buildPlanQuote(*plan, req.RentalDays, false)
+	owner := isShopOwner(s, u.ID)
+	// Kuota & harga adaptif hanya untuk perpanjangan berbayar oleh pemilik; perpanjangan admin
+	// (kompensasi) dan ruko lama tanpa kategori tidak dinilai. Di sinilah K3 berlaku: Toko
+	// Terpercaya boleh memakai kursi cadangan.
+	if owner && s.Category != "" {
+		seat := renewSeat(ctx, s)
+		if !seat.Allowed {
+			return helper.ErrorResponse(c, fiber.StatusConflict, categoryFullMsg(s.Category))
+		}
+		q = ApplyMultiplier(q, seat.Multiplier)
+		q.Category = s.Category
+		if priceChanged(req.QuotedTotal, q.Total) {
+			return helper.ErrorResponse(c, fiber.StatusConflict, "Harga berubah, muat ulang")
+		}
+	}
 	start := s.RentalExpires.Time()
 	if start.Before(time.Now()) {
 		start = time.Now()
 	}
 	expires := start.AddDate(0, 0, req.RentalDays)
 	set := bson.M{"rental_expires": primitive.NewDateTimeFromTime(expires), "plan_id": plan.ID}
-	if isShopOwner(s, u.ID) {
+	if owner {
 		// Pemilik membayar perpanjangan; perpanjangan oleh admin (mis. kompensasi) gratis
 		set["rental_price"] = s.RentalPrice + q.Total
+		if q.Multiplier > 0 { // harga terkunci untuk masa sewa yang baru dibayar
+			set["price_multiplier"] = q.Multiplier
+			set["base_rental_price"] = q.BaseTotal
+		}
 	}
 	if _, err := shopsCol().UpdateOne(ctx, bson.M{"_id": s.ID}, bson.M{"$set": set}); err != nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal memperpanjang sewa")

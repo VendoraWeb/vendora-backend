@@ -100,6 +100,9 @@ func CreateDispute(c *fiber.Ctx) error {
 			shopIDs = append(shopIDs, it.ShopID)
 		}
 	}
+	if len(shopIDs) == 0 && !tx.ShopID.IsZero() {
+		shopIDs = append(shopIDs, tx.ShopID)
+	}
 
 	d := model.Dispute{
 		ID:            primitive.NewObjectID(),
@@ -119,13 +122,14 @@ func CreateDispute(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyimpan komplain")
 	}
 
-	// Beri tahu penjual
+	// Beri tahu penjual dan sisipkan pesan sistem penguncian bukti chat pada percakapan terkait.
 	for _, sid := range shopIDs {
 		var shop model.Shop
 		if err := config.DB.Collection("shops").FindOne(ctx, bson.M{"_id": sid}).Decode(&shop); err == nil {
 			PushUserNotification(shop.OwnerID, "dispute", "Pembeli Mengajukan Komplain",
 				fmt.Sprintf("Pesanan #%s dikomplain: %s. Dana ditahan sampai admin memutuskan. Beri tanggapanmu di dashboard.", shortTxID(txOID), disputeReasons[req.Reason]), "seller.html")
 		}
+		PushDisputeLockedSystemMessage(ctx, sid, user.ID, d.ID, shortTxID(txOID))
 	}
 	PushUserNotification(user.ID, "dispute", "Komplain Diterima",
 		fmt.Sprintf("Komplain pesanan #%s sedang ditinjau admin. Dana kamu tetap aman di Escrow.", shortTxID(txOID)), "pesanan.html")

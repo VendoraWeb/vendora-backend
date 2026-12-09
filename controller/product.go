@@ -165,7 +165,8 @@ func AddProduct(c *fiber.Ctx) error {
 	if req.Specs != nil {
 		newProduct.Specs = *req.Specs
 	}
-	if req.SizeGuide != nil && len(req.SizeGuide.Columns) > 0 {
+	if req.SizeGuide != nil && (len(req.SizeGuide.Columns) > 0 || strings.TrimSpace(req.SizeGuide.Image) != "") {
+		req.SizeGuide.Image = strings.TrimSpace(req.SizeGuide.Image)
 		newProduct.SizeGuide = req.SizeGuide
 	}
 	if req.PromoPrice != nil && *req.PromoPrice > 0 {
@@ -458,7 +459,8 @@ func UpdateProduct(c *fiber.Ctx) error {
 		}
 	}
 	if req.SizeGuide != nil {
-		if len(req.SizeGuide.Columns) == 0 {
+		req.SizeGuide.Image = strings.TrimSpace(req.SizeGuide.Image)
+		if len(req.SizeGuide.Columns) == 0 && req.SizeGuide.Image == "" {
 			unsetFields["size_guide"] = ""
 		} else {
 			updateFields["size_guide"] = req.SizeGuide

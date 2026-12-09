@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"vendora/chathub"
 	"vendora/config"
 	"vendora/helper"
 	"vendora/model"
@@ -40,7 +41,8 @@ type SendMsgReq struct {
 	ReceiverID string `json:"receiver_id"` // diisi pihak ruko: ID pembeli yang dibalas
 	ShopID     string `json:"shop_id"`
 	Text       string `json:"text"`
-	Image      string `json:"image"` // data URL: data:image/jpeg;base64,....
+	Image      string `json:"image"`              // data URL: data:image/jpeg;base64,....
+	ReplyTo    string `json:"reply_to,omitempty"` // opsional: ID pesan yang dibalas
 }
 
 // decodeDataURL memvalidasi & mendekode foto dari browser.
@@ -124,6 +126,11 @@ func SendMessage(c *fiber.Ctx) error {
 	if utf8.RuneCountInString(req.Text) > maxChatText {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pesan terlalu panjang (maksimal 2000 karakter)")
 	}
+	if req.Text != "" {
+		if _, bad := chathub.CheckProfanity(req.Text); bad {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, chathub.ErrProfanityDetected.Error())
+		}
+	}
 	shopOID, err := primitive.ObjectIDFromHex(req.ShopID)
 	if err != nil {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Ruko tidak valid")
@@ -154,8 +161,31 @@ func SendMessage(c *fiber.Ctx) error {
 	}
 
 	now := time.Now()
-	msg := model.Message{ID: primitive.NewObjectID(), SenderID: me.ID, ReceiverID: receiverOID, ShopID: shopOID,
-		Text: req.Text, CreatedAt: primitive.NewDateTimeFromTime(now)}
+	room := chathub.ConvRoom(shopOID.Hex(), buyerOID.Hex())
+	senderRole := me.Role
+	if shopSide && senderRole != "admin" {
+		senderRole = "seller"
+	}
+	msg := model.Message{
+		ID:         primitive.NewObjectID(),
+		Room:       room,
+		SenderID:   me.ID,
+		SenderName: me.Name,
+		SenderRole: senderRole,
+		ReceiverID: receiverOID,
+		ShopID:     shopOID,
+		Text:       req.Text,
+		CreatedAt:  primitive.NewDateTimeFromTime(now),
+	}
+	if _, openDisputeID, _ := CheckConversationDispute(ctx, shopOID, buyerOID); openDisputeID != nil {
+		msg.DisputeID = openDisputeID
+	}
+	if strings.TrimSpace(req.ReplyTo) != "" {
+		if refID, preview, rerr := resolveReplyTarget(ctx, room, shopOID, buyerOID, req.ReplyTo); rerr == nil && refID != nil {
+			msg.ReplyTo = refID
+			msg.ReplyPreview = preview
+		}
+	}
 	if req.Image != "" {
 		mime, data, msgErr := decodeDataURL(req.Image)
 		if msgErr != "" {
@@ -173,14 +203,26 @@ func SendMessage(c *fiber.Ctx) error {
 	}
 	// Pesan pertama pembeli → salam otomatis toko (ditandai auto)
 	if isFirst {
-		_, _ = config.DB.Collection("messages").InsertOne(ctx, model.Message{ID: primitive.NewObjectID(), SenderID: shop.OwnerID,
-			ReceiverID: buyerOID, ShopID: shopOID, Text: greetingText, Auto: true,
-			CreatedAt: primitive.NewDateTimeFromTime(now.Add(time.Second))})
+		_, _ = config.DB.Collection("messages").InsertOne(ctx, model.Message{
+			ID:         primitive.NewObjectID(),
+			Room:       room,
+			SenderID:   shop.OwnerID,
+			SenderName: shop.Name,
+			SenderRole: "seller",
+			ReceiverID: buyerOID,
+			ShopID:     shopOID,
+			Text:       greetingText,
+			Kind:       "greeting",
+			Auto:       true,
+			CreatedAt:  primitive.NewDateTimeFromTime(now.Add(time.Second)),
+		})
 	}
 	return helper.SuccessResponse(c, fiber.StatusCreated, "Pesan terkirim", msg)
 }
 
-// canSeeConversation: pembeli itu sendiri, pemilik ruko, atau admin.
+// canSeeConversation: pembeli itu sendiri, pemilik ruko, atau admin (untuk moderasi REST).
+// Catatan: pada ruang chat real-time WebSocket (`AuthorizeRoom`), admin dibatasi hanya
+// dapat bergabung ke percakapan yang memiliki sengketa terbuka (status "open").
 func canSeeConversation(me *model.User, shop *model.Shop, buyerOID primitive.ObjectID) bool {
 	return me.ID == buyerOID || isAdmin(me) || isShopOwner(shop, me.ID)
 }
@@ -200,9 +242,10 @@ func GetChatHistory(c *fiber.Ctx) error {
 	if !canSeeConversation(currentUser(c), shop, buyerOID) {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Kamu bukan peserta percakapan ini")
 	}
+	room := chathub.ConvRoom(shopOID.Hex(), buyerOID.Hex())
 	// Ambil 500 pesan terbaru lalu balik ke urutan kronologis agar pesan ke-501+ tidak terpotong
 	opts := options.Find().SetSort(bson.D{{Key: "created_at", Value: -1}, {Key: "_id", Value: -1}}).SetLimit(500)
-	cursor, err := config.DB.Collection("messages").Find(ctx, conversationFilter(shopOID, buyerOID), opts)
+	cursor, err := config.DB.Collection("messages").Find(ctx, convRoomFilter(room, shopOID, buyerOID), opts)
 	if err != nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal memuat pesan")
 	}
@@ -297,9 +340,16 @@ func GetBuyerInbox(c *fiber.Ctx) error {
 	byShop := map[primitive.ObjectID]*BuyerInboxItem{}
 	order := []primitive.ObjectID{}
 	for _, msg := range messages {
+		if msg.ShopID.IsZero() {
+			continue // abaikan pesan grup pemilik ruko agar tidak masuk kotak masuk DM pembeli
+		}
+		previewText := msg.Text
+		if msg.DeletedAt != nil {
+			previewText = "Pesan telah dihapus"
+		}
 		item, ok := byShop[msg.ShopID]
 		if !ok {
-			item = &BuyerInboxItem{ShopID: msg.ShopID, LastMsg: msg.Text, LastIsImage: msg.Image != "",
+			item = &BuyerInboxItem{ShopID: msg.ShopID, LastMsg: previewText, LastIsImage: msg.Image != "",
 				LastFromMe: msg.SenderID == me.ID, UpdatedAt: msg.CreatedAt}
 			byShop[msg.ShopID] = item
 			order = append(order, msg.ShopID)
@@ -354,15 +404,19 @@ func GetSellerInbox(c *fiber.Ctx) error {
 	order := []primitive.ObjectID{}
 	for _, msg := range messages {
 		buyer := msg.SenderID
-		if msg.SenderID == shop.OwnerID {
+		if msg.SenderID == shop.OwnerID || msg.SenderRole == "admin" || msg.SenderRole == "system" || msg.Kind == "system" {
 			buyer = msg.ReceiverID
 		}
-		if buyer == shop.OwnerID {
+		if buyer.IsZero() || buyer == shop.OwnerID {
 			continue // pesan ke diri sendiri tidak ditampilkan
+		}
+		previewText := msg.Text
+		if msg.DeletedAt != nil {
+			previewText = "Pesan telah dihapus"
 		}
 		item, ok := byBuyer[buyer]
 		if !ok {
-			item = &ChatInboxItem{BuyerID: buyer, LastMsg: msg.Text, LastIsImage: msg.Image != "",
+			item = &ChatInboxItem{BuyerID: buyer, LastMsg: previewText, LastIsImage: msg.Image != "",
 				LastFromMe: msg.SenderID == shop.OwnerID, UpdatedAt: msg.CreatedAt}
 			byBuyer[buyer] = item
 			order = append(order, buyer)
@@ -408,7 +462,7 @@ func GetChatUnread(c *fiber.Ctx) error {
 	return helper.SuccessResponse(c, fiber.StatusOK, "ok", fiber.Map{"unread": total})
 }
 
-// EnsureChatIndexes membuat indeks agar polling chat tetap cepat.
+// EnsureChatIndexes membuat indeks agar pencarian riwayat per ruang dan unread tetap cepat.
 func EnsureChatIndexes() {
 	if config.DB == nil {
 		return
@@ -416,6 +470,7 @@ func EnsureChatIndexes() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	_, _ = config.DB.Collection("messages").Indexes().CreateMany(ctx, []mongo.IndexModel{
+		{Keys: bson.D{{Key: "room", Value: 1}, {Key: "created_at", Value: -1}}},
 		{Keys: bson.D{{Key: "shop_id", Value: 1}, {Key: "created_at", Value: -1}}},
 		{Keys: bson.D{{Key: "receiver_id", Value: 1}, {Key: "read_at", Value: 1}}},
 	})

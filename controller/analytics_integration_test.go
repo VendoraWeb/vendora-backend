@@ -18,7 +18,7 @@ func TestScenario24_SellerAnalytics(t *testing.T) {
 
 	rent := func(tok, name, plan string) string {
 		t.Helper()
-		st, b, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": name, "description": "Uji analitik", "rental_days": 30, "plan": plan}, tok)
+		st, b, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": name, "description": "Uji analitik", "rental_days": 30, "plan": plan}, tok)
 		if st != 201 {
 			t.Fatalf("rent -> %d: %s", st, raw)
 		}

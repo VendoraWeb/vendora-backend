@@ -1,0 +1,18 @@
+services:
+  - type: web
+    name: vendora-chatserver
+    runtime: docker
+    dockerfilePath: ./Dockerfile.chatserver
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: MONGO_URI
+        sync: false
+      - key: DB_NAME
+        value: vendora_db
+      - key: CORS_ORIGINS
+        value: https://www.vendorashop.my.id,https://vendorashop.my.id
+      - key: CHAT_MAX_CONNS_PER_USER
+        value: "5"
+      - key: CHAT_EDIT_WINDOW_MINUTES
+        value: "15"

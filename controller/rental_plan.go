@@ -72,6 +72,10 @@ type PlanQuote struct {
 	TrialDays int                `json:"trial_days"` // hari gratis tambahan
 	TotalDays int                `json:"total_days"` // masa sewa yang didapat
 	Total     float64            `json:"total"`      // yang dibayar
+	// Harga adaptif kuota kategori (category_quota.go). Kosong bila kategori tidak dinilai.
+	Category   string  `json:"category,omitempty"`
+	Multiplier float64 `json:"multiplier,omitempty"` // pengali harga saat ini
+	BaseTotal  float64 `json:"base_total,omitempty"` // total sebelum pengali
 }
 
 // buildPlanQuote menghitung harga sewa. firstRent = sewa pertama penjual yang belum pernah

@@ -23,7 +23,7 @@ func TestScenario18_ShopVouchers(t *testing.T) {
 	_, b2 := registerAndLogin(t, app, db, "Pembeli Dua", "b2.vc@test.vendora.id", "08130000004", "BuyerPass123!", "buyer")
 	_, b3 := registerAndLogin(t, app, db, "Pembeli Tiga", "b3.vc@test.vendora.id", "08130000005", "BuyerPass123!", "buyer")
 
-	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko Voucher", "description": "Uji voucher", "rental_days": 30}, sellerTok)
+	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko Voucher", "description": "Uji voucher", "rental_days": 30}, sellerTok)
 	if st != 201 {
 		t.Fatalf("rent -> %d: %s", st, raw)
 	}

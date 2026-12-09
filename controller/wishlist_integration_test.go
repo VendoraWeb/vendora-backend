@@ -21,7 +21,7 @@ func TestScenario19_WishlistAndFollow(t *testing.T) {
 	b1ID, b1 := registerAndLogin(t, app, db, "Pembeli Satu", "b1.wl@test.vendora.id", "08140000003", "BuyerPass123!", "buyer")
 	b2ID, b2 := registerAndLogin(t, app, db, "Pembeli Dua", "b2.wl@test.vendora.id", "08140000004", "BuyerPass123!", "buyer")
 
-	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko WL", "description": "Uji wishlist", "rental_days": 30}, sellerTok)
+	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko WL", "description": "Uji wishlist", "rental_days": 30}, sellerTok)
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 	addProduct := func(name string) string {

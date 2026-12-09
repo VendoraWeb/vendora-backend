@@ -22,11 +22,13 @@ type Spec struct {
 	Value string `bson:"value" json:"value"`
 }
 
-// SizeGuide adalah tabel panduan ukuran (baju, sepatu).
+// SizeGuide adalah panduan ukuran produk (baju, sepatu): dapat berupa tabel teks,
+// foto panduan ukuran (size chart) yang diunggah penjual, atau keduanya.
 type SizeGuide struct {
 	Note    string     `bson:"note,omitempty" json:"note,omitempty"`
-	Columns []string   `bson:"columns" json:"columns"`
-	Rows    [][]string `bson:"rows" json:"rows"`
+	Image   string     `bson:"image,omitempty" json:"image,omitempty"`
+	Columns []string   `bson:"columns,omitempty" json:"columns,omitempty"`
+	Rows    [][]string `bson:"rows,omitempty" json:"rows,omitempty"`
 }
 
 type Product struct {

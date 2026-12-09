@@ -204,7 +204,7 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 	}
 
 	// ── SKENARIO 12: CRUD Ruko Lengkap (Create → Read → Update → Approve → Renew) ──
-	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{
+	st, rentBody, raw := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik",
 		"name": "Ruko Gadget Jaya", "description": "Ruko elektronik resmi", "rental_days": 30,
 	}, sellerTok)
 	if st != 201 {

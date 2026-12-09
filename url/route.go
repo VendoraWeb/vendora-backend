@@ -37,6 +37,12 @@ func isLocalOrigin(origin string) bool {
 	return origin == "http://localhost" || origin == "http://127.0.0.1"
 }
 
+// IsAllowedOrigin memeriksa apakah header Origin berasal dari domain Vendora
+// atau localhost. Diekspor agar server WebSocket terpisah memakai daftar izin yang sama.
+func IsAllowedOrigin(origin string) bool {
+	return isAllowedOrigin(origin)
+}
+
 func isAllowedOrigin(origin string) bool {
 	o := strings.TrimRight(strings.TrimSpace(origin), "/")
 	if o == "" {
@@ -55,6 +61,7 @@ func SetupRoutes(app *fiber.App) {
 	controller.EnsureTierIndexes()
 	controller.EnsureRentalPlans()
 	controller.EnsureAnalyticsIndexes()
+	controller.EnsureCategoryQuotaIndexes()
 
 	// CORS satu pintu (main.go & api/index.go tidak memasang CORS sendiri)
 	app.Use(cors.New(cors.Config{
@@ -113,13 +120,19 @@ func SetupRoutes(app *fiber.App) {
 	api.Get("/shop/:id", controller.GetShop)
 	api.Get("/rent/quote", controller.RentQuote)
 	api.Get("/plans", controller.ListPlans) // paket sewa aktif (admin: ?all=1)
+	// Kuota ruko per kategori + daftar tunggu (K1–K3, controller/category_quota.go)
+	api.Get("/categories/quota", controller.GetCategoryQuotas)
+	api.Post("/categories/:category/waitlist", seller, controller.JoinCategoryWaitlist)
+	api.Delete("/categories/:category/waitlist", seller, controller.LeaveCategoryWaitlist)
 	api.Post("/shop/rent", seller, controller.RentShop)
 	api.Put("/shop/:id", auth, controller.UpdateShop)
 	api.Put("/shop/:id/renew", auth, controller.RenewShop) // pemilik ruko atau admin (dicek di handler)
 	api.Put("/shop/:id/status", admin, controller.UpdateShopStatus)
 	api.Delete("/shop/:id", admin, controller.DeleteShop)
 
-	// ── Produk (mendukung promo_price, discount_percent, promo_label) ──
+	// ── Produk & Media (mendukung promo_price, discount_percent, promo_label) ──
+	api.Post("/media/upload", auth, controller.UploadProductMedia) // upload foto produk, warna variasi, panduan ukuran, & bukti komplain
+	api.Get("/media/:id", controller.GetProductMedia)
 	api.Get("/products", controller.ListProducts)
 	api.Get("/products/sold", controller.SoldCounts)
 	api.Get("/product/:id", controller.GetProduct)
@@ -184,6 +197,9 @@ func SetupRoutes(app *fiber.App) {
 	adminAPI.Post("/shops/recompute-tiers", controller.RecomputeShopTiers) // juga bisa dipanggil cron harian
 	adminAPI.Post("/plans", controller.CreatePlan)
 	adminAPI.Patch("/plans/:id", controller.UpdatePlan)
+	adminAPI.Put("/category-quotas/:category", controller.PutCategoryQuota)
+	adminAPI.Delete("/category-quotas/:category", controller.DeleteCategoryQuota)
+	adminAPI.Get("/category-waitlist", controller.ListCategoryWaitlist)
 
 	// ── Bantuan (tiket CS) ──
 	api.Post("/tickets", auth, controller.CreateTicket)
@@ -197,4 +213,9 @@ func SetupRoutes(app *fiber.App) {
 	api.Get("/chat/media/:id", controller.GetChatMedia) // ID acak; <img> tidak bisa mengirim header login
 	api.Get("/chat/history", auth, controller.GetChatHistory)
 	api.Get("/chat/inbox", auth, controller.GetSellerInbox)
+	// Endpoint ruang chat & aksi pesan (fallback REST saat WebSocket tidak terhubung)
+	api.Get("/chat/room/history", auth, controller.GetRoomHistory)
+	api.Post("/chat/room/send", auth, controller.SendRoomMessageREST)
+	api.Patch("/chat/messages/:id", auth, controller.EditChatMessageREST)
+	api.Delete("/chat/messages/:id", auth, controller.DeleteChatMessageREST)
 }

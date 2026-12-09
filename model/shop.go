@@ -30,9 +30,15 @@ type Shop struct {
 	TierUpdatedAt          *primitive.DateTime `bson:"tier_updated_at,omitempty" json:"tier_updated_at,omitempty"`
 	// Rekening penarikan penjual (simulasi). json:"-" supaya nomor lengkap tidak pernah ikut
 	// terserialisasi dari model mentah (publik/admin); pemilik hanya menerima versi tersamar.
-	PayoutAccount *PayoutAccount     `bson:"payout_account,omitempty" json:"-"`
-	FollowerCount int                `bson:"follower_count,omitempty" json:"follower_count,omitempty"` // jumlah pengikut (diperbarui atomik)
-	CreatedAt     primitive.DateTime `bson:"created_at" json:"created_at"`
+	PayoutAccount *PayoutAccount `bson:"payout_account,omitempty" json:"-"`
+	FollowerCount int            `bson:"follower_count,omitempty" json:"follower_count,omitempty"` // jumlah pengikut (diperbarui atomik)
+	// Kuota kategori (controller/category_quota.go). Kategori dipilih saat sewa dan tidak bisa
+	// diubah; ruko lama tanpa kategori tidak dihitung kuota. Pengali & harga dasar dikunci
+	// untuk masa sewa yang terakhir dibayar.
+	Category        string             `bson:"category,omitempty" json:"category,omitempty"`
+	PriceMultiplier float64            `bson:"price_multiplier,omitempty" json:"price_multiplier,omitempty"`
+	BaseRentalPrice float64            `bson:"base_rental_price,omitempty" json:"base_rental_price,omitempty"`
+	CreatedAt       primitive.DateTime `bson:"created_at" json:"created_at"`
 }
 
 // PayoutAccount adalah tujuan pencairan Saldo Aktif penjual. Penarikan masih simulasi.

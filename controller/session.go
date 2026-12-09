@@ -85,6 +85,25 @@ func bearerToken(c *fiber.Ctx) string {
 	return ""
 }
 
+// VerifySessionToken memverifikasi token sesi ("vdr_...") terhadap koleksi sessions & users.
+// Dipakai bersama oleh middleware REST dan server WebSocket (frame `auth`) sehingga
+// tidak ada duplikasi logika autentikasi.
+func VerifySessionToken(ctx context.Context, token string) (*model.User, primitive.ObjectID, error) {
+	token = strings.TrimSpace(token)
+	if !strings.HasPrefix(token, "vdr_") || config.DB == nil {
+		return nil, primitive.NilObjectID, fiber.ErrUnauthorized
+	}
+	var s session
+	if err := sessionsCol().FindOne(ctx, bson.M{"token_hash": hashSessionToken(token)}).Decode(&s); err != nil || time.Now().After(s.ExpiresAt) {
+		return nil, primitive.NilObjectID, fiber.ErrUnauthorized
+	}
+	var u model.User
+	if err := usersCol().FindOne(ctx, bson.M{"_id": s.UserID}).Decode(&u); err != nil {
+		return nil, primitive.NilObjectID, fiber.ErrUnauthorized
+	}
+	return &u, s.ID, nil
+}
+
 // resolveSession membaca token sekali per permintaan dan menyimpan hasilnya di c.Locals.
 func resolveSession(c *fiber.Ctx) *model.User {
 	if done, _ := c.Locals("authResolved").(bool); done {
@@ -100,17 +119,13 @@ func resolveSession(c *fiber.Ctx) *model.User {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	var s session
-	if err := sessionsCol().FindOne(ctx, bson.M{"token_hash": hashSessionToken(token)}).Decode(&s); err != nil || time.Now().After(s.ExpiresAt) {
+	u, sid, err := VerifySessionToken(ctx, token)
+	if err != nil || u == nil {
 		return nil
 	}
-	var u model.User
-	if err := usersCol().FindOne(ctx, bson.M{"_id": s.UserID}).Decode(&u); err != nil {
-		return nil
-	}
-	c.Locals("user", &u)
-	c.Locals("sessionID", s.ID)
-	return &u
+	c.Locals("user", u)
+	c.Locals("sessionID", sid)
+	return u
 }
 
 // AuthOptional membaca token bila ada. Tidak menolak permintaan; penolakan dilakukan

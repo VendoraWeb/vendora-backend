@@ -21,7 +21,7 @@ func TestScenario20_FreeShipping(t *testing.T) {
 	_, sellerTok := registerAndLogin(t, app, db, "Penjual FS", "seller.fs@test.vendora.id", "08150000002", "SellerPass123!", "seller")
 	_, buyerTok := registerAndLogin(t, app, db, "Pembeli FS", "buyer.fs@test.vendora.id", "08150000003", "BuyerPass123!", "buyer")
 
-	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"name": "Ruko FS", "description": "Uji gratis ongkir", "rental_days": 30}, sellerTok)
+	_, rentBody, _ := apiReq(t, app, "POST", "/api/shop/rent", map[string]interface{}{"category": "elektronik", "name": "Ruko FS", "description": "Uji gratis ongkir", "rental_days": 30}, sellerTok)
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	shopOID, _ := primitive.ObjectIDFromHex(shopID)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)

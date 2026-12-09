@@ -22,7 +22,7 @@ func TestCORSAllowedOrigins(t *testing.T) {
 		"http://127.0.0.1:8080",
 	}
 	for _, o := range allowed {
-		if !isAllowedOrigin(o) {
+		if !IsAllowedOrigin(o) {
 			t.Errorf("origin %q seharusnya diizinkan", o)
 		}
 	}
@@ -34,7 +34,7 @@ func TestCORSAllowedOrigins(t *testing.T) {
 		"javascript:alert(1)",
 	}
 	for _, o := range blocked {
-		if isAllowedOrigin(o) {
+		if IsAllowedOrigin(o) {
 			t.Errorf("origin %q seharusnya ditolak", o)
 		}
 	}
@@ -73,6 +73,7 @@ func TestSetupRoutesPublicAndAuthGuards(t *testing.T) {
 		{"GET", "/api/shop/mine"},
 		{"PUT", "/api/shop/507f1f77bcf86cd799439011"},
 		{"POST", "/api/product"},
+		{"POST", "/api/media/upload"},
 		{"POST", "/api/checkout"},
 		{"GET", "/api/transactions"},
 		{"GET", "/api/transaction/507f1f77bcf86cd799439011"},
@@ -84,6 +85,10 @@ func TestSetupRoutesPublicAndAuthGuards(t *testing.T) {
 		{"GET", "/api/admin/products"},
 		{"GET", "/api/admin/reports"},
 		{"GET", "/api/chat/unread"},
+		{"GET", "/api/chat/room/history?room=group:owners"},
+		{"POST", "/api/chat/room/send"},
+		{"PATCH", "/api/chat/messages/507f1f77bcf86cd799439011"},
+		{"DELETE", "/api/chat/messages/507f1f77bcf86cd799439011"},
 	}
 	for _, ep := range protected {
 		r, err := app.Test(httptest.NewRequest(ep.method, ep.path, nil))
