@@ -97,3 +97,21 @@ func TestSetupRoutesPublicAndAuthGuards(t *testing.T) {
 		}
 	}
 }
+
+func TestSetupRoutesWithoutIndexesAndEnsureOnce(t *testing.T) {
+	// Pastikan jalur serverless (tanpa menunggu indeks di jalur request) tetap memasang seluruh rute & guard.
+	EnsureAllIndexesOnce()
+	EnsureAllIndexesOnce() // idempoten: panggilan kedua tidak mengulang kerja
+
+	app := fiber.New()
+	SetupRoutesWithoutIndexes(app)
+
+	r, err := app.Test(httptest.NewRequest("GET", "/api/couriers", nil))
+	if err != nil || r.StatusCode != 200 {
+		t.Fatalf("GET /api/couriers = %d (err=%v), want 200", r.StatusCode, err)
+	}
+	r2, err := app.Test(httptest.NewRequest("GET", "/api/me", nil))
+	if err != nil || r2.StatusCode != 401 {
+		t.Fatalf("GET /api/me tanpa token = %d (err=%v), want 401", r2.StatusCode, err)
+	}
+}

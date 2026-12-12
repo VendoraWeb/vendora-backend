@@ -15,12 +15,13 @@ import (
 )
 
 type UpdateProfileReq struct {
-	UserID  string `json:"user_id"`
-	Name    string `json:"name"` // kosong = nama tidak diubah
-	Email   string `json:"email"`
-	Phone   string `json:"phone"`
-	Address string `json:"address"`
-	Avatar  string `json:"avatar"`
+	UserID string `json:"user_id"`
+	Name   string `json:"name"` // kosong = nama tidak diubah
+	Email  string `json:"email"`
+	Phone  string `json:"phone"`
+	// Address hanya dipakai akun tanpa buku alamat. Tidak dikirim = tidak diubah.
+	Address *string `json:"address"`
+	Avatar  string  `json:"avatar"`
 }
 
 func UpdateProfile(c *fiber.Ctx) error {
@@ -90,11 +91,15 @@ func UpdateProfile(c *fiber.Ctx) error {
 		"email":      req.Email,
 		"phone":      strings.TrimSpace(req.Phone),
 		"phone_e164": phoneE164,
-		"address":    req.Address,
 		"avatar":     req.Avatar,
 	}
 	if req.Name != "" {
 		set["name"] = req.Name
+	}
+	address := current.Address
+	if req.Address != nil && len(current.Addresses) == 0 {
+		address = *req.Address
+		set["address"] = address
 	}
 	// Ganti email/nomor → status terverifikasi kembali false sampai OTP berikutnya
 	if !strings.EqualFold(req.Email, current.Email) {
@@ -117,7 +122,7 @@ func UpdateProfile(c *fiber.Ctx) error {
 		"data": map[string]string{
 			"email":   req.Email,
 			"phone":   req.Phone,
-			"address": req.Address,
+			"address": address,
 			"avatar":  req.Avatar,
 		},
 	})

@@ -26,7 +26,7 @@ func TestScenario19_WishlistAndFollow(t *testing.T) {
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 	addProduct := func(name string) string {
 		t.Helper()
-		st, body, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 50000, "stock": 5, "category": "elektronik"}, sellerTok)
+		st, body, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 50000, "stock": 5, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok)
 		if st != 201 {
 			t.Fatalf("product -> %d: %s", st, raw)
 		}

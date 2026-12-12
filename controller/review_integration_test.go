@@ -28,7 +28,7 @@ func TestScenario17_ReviewsAndRatings(t *testing.T) {
 	}
 	st, prodBody, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
 		"shop_id": shopID, "name": "Kopi Gayo 250g", "price": 85000, "stock": 20, "category": "elektronik",
-	}, sellerTok)
+		"images": photoOf(t, app, sellerTok)}, sellerTok)
 	if st != 201 {
 		t.Fatalf("add product -> %d: %s", st, raw)
 	}

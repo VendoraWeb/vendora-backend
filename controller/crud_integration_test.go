@@ -251,11 +251,10 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 	st, prodBody, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
 		"shop_id": shopID, "name": "Headphone ANC Pro", "description": "Audio jernih",
 		"category": "elektronik", "price": 1000000, "promo_price": 800000, "stock": 10,
-		"images": []string{"https://example.com/hp.jpg"},
 		"options": []map[string]interface{}{
 			{"name": "Warna", "values": []map[string]interface{}{{"label": "Hitam", "price_delta": 0}, {"label": "Silver", "price_delta": 50000}}},
 		},
-	}, sellerTok)
+		"images": photoOf(t, app, sellerTok)}, sellerTok)
 	if st != 201 {
 		t.Fatalf("POST /api/product -> %d: %s", st, raw)
 	}
@@ -519,4 +518,15 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 	if st, _, raw := apiReq(t, app, "DELETE", "/api/shop/"+shopID, nil, adminTok); st != 200 {
 		t.Fatalf("DELETE /api/shop/:id -> %d: %s", st, raw)
 	}
+}
+
+// photoOf mengunggah satu foto PNG kecil sebagai pengguna tok lewat /api/media/upload dan
+// mengembalikan path-nya. Produk baru wajib punya foto asli (Ruko Siap Pakai).
+func photoOf(t *testing.T, app *fiber.App, tok string) []string {
+	t.Helper()
+	st, body, raw := apiReq(t, app, "POST", "/api/media/upload", map[string]string{"image": samplePNGDataURL(t)}, tok)
+	if st != http.StatusCreated {
+		t.Fatalf("upload foto -> %d: %s", st, raw)
+	}
+	return []string{body["data"].(map[string]interface{})["path"].(string)}
 }

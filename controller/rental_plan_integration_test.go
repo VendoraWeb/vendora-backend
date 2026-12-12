@@ -101,7 +101,7 @@ func TestScenario22_RentalPlans(t *testing.T) {
 
 	// Batas produk & fitur paket
 	addProduct := func(name string) (int, string) {
-		st, b, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 100000, "stock": 10, "category": "elektronik"}, sellerTok)
+		st, b, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 100000, "stock": 10, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok)
 		if st != 201 {
 			return st, ""
 		}

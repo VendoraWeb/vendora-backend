@@ -32,7 +32,7 @@ func TestScenario27_ExpiredUnpaidSweep(t *testing.T) {
 
 	product := func(name string) string {
 		t.Helper()
-		st, b, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 100000, "stock": 10, "category": "elektronik"}, sellerTok)
+		st, b, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": 100000, "stock": 10, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok)
 		if st != 201 {
 			t.Fatalf("product -> %d: %s", st, raw)
 		}

@@ -27,7 +27,7 @@ func TestScenario20_FreeShipping(t *testing.T) {
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 	product := func(name string, price int) string {
 		t.Helper()
-		st, b, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": price, "stock": 20, "category": "elektronik"}, sellerTok)
+		st, b, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": name, "price": price, "stock": 20, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok)
 		if st != 201 {
 			t.Fatalf("product -> %d: %s", st, raw)
 		}

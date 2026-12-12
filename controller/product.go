@@ -108,8 +108,11 @@ func AddProduct(c *fiber.Ctx) error {
 	if req.Stock != nil {
 		stock = *req.Stock
 	}
-	if req.ShopID == "" || strings.TrimSpace(req.Name) == "" || req.Price <= 0 || stock < 0 {
-		return helper.ErrorResponse(c, fiber.StatusBadRequest, "ShopID, Name, positive Price and valid Stock are required")
+	if req.ShopID == "" || strings.TrimSpace(req.Name) == "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "ShopID dan nama produk wajib diisi")
+	}
+	if msg := validateProductBasics(req.Price, stock); msg != "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, msg)
 	}
 
 	shopOID, err := primitive.ObjectIDFromHex(req.ShopID)
@@ -138,6 +141,12 @@ func AddProduct(c *fiber.Ctx) error {
 			return helper.ErrorResponse(c, fiber.StatusForbidden, msg)
 		}
 	}
+	// Ruko Siap Pakai: produk baru wajib 1–10 foto asli hasil unggahan penjual sendiri
+	images, imgMsg := checkProductImages(context.Background(), req.Images, nil, authUser.ID, authUser.Role == "admin")
+	if imgMsg != "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, imgMsg)
+	}
+	req.Images = images
 
 	newProduct := model.Product{
 		ID:          primitive.NewObjectID(),
@@ -380,11 +389,20 @@ func UpdateProduct(c *fiber.Ctx) error {
 		updateFields["price"] = req.Price
 	}
 	// Stok hanya diubah bila dikirim — sebelumnya stok jadi 0 saat field tidak ada
-	if req.Stock != nil && *req.Stock >= 0 {
+	if req.Stock != nil {
+		if msg := validateProductBasics(1, *req.Stock); msg != "" {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, msg)
+		}
 		updateFields["stock"] = *req.Stock
 	}
 	if len(req.Images) > 0 {
-		updateFields["images"] = req.Images
+		// Foto lama produk boleh dipertahankan; foto baru wajib hasil unggahan penjual sendiri
+		images, msg := checkProductImages(context.Background(), req.Images, currentProd.Images, authUser.ID, authUser.Role == "admin")
+		if msg != "" {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, msg)
+		}
+		req.Images = images
+		updateFields["images"] = images
 	}
 	if req.Category != nil {
 		updateFields["category"] = strings.TrimSpace(*req.Category)

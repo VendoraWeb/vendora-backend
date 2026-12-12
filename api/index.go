@@ -22,8 +22,10 @@ func init() {
 	})
 	app.Use(recover.New())
 
-	// Setup routes (termasuk konfigurasi CORS terpusat)
-	url.SetupRoutes(app)
+	// Daftarkan rute langsung tanpa menunggu pembuatan indeks di jalur permintaan agar
+	// cold start Vercel singkat; indeks dipastikan sekali di latar belakang (atau lewat cmd/ensure_indexes).
+	url.SetupRoutesWithoutIndexes(app)
+	go url.EnsureAllIndexesOnce()
 
 	// Ping route for Vercel health check
 	app.Get("/api/ping", func(c *fiber.Ctx) error {

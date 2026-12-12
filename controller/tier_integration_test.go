@@ -25,7 +25,7 @@ func TestScenario21_ShopTier(t *testing.T) {
 	shopID := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})["id"].(string)
 	shopOID, _ := primitive.ObjectIDFromHex(shopID)
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
-	_, pb, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": "Mouse Wireless", "price": 90000, "stock": 30, "category": "elektronik"}, sellerTok)
+	_, pb, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": "Mouse Wireless", "price": 90000, "stock": 30, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok)
 	prodID := pb["data"].(map[string]interface{})["id"].(string)
 
 	order := func(status string) string {

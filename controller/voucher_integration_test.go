@@ -31,7 +31,7 @@ func TestScenario18_ShopVouchers(t *testing.T) {
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)
 	st, prodBody, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
 		"shop_id": shopID, "name": "Sepatu Lari", "price": 200000, "stock": 30, "category": "elektronik",
-	}, sellerTok)
+		"images": photoOf(t, app, sellerTok)}, sellerTok)
 	if st != 201 {
 		t.Fatalf("product -> %d: %s", st, raw)
 	}

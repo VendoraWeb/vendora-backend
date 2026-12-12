@@ -36,6 +36,7 @@ type Transaction struct {
 	ID              primitive.ObjectID `bson:"_id,omitempty" json:"id,omitempty"`
 	BuyerID         primitive.ObjectID `bson:"buyer_id" json:"buyer_id"` // References User (role: buyer)
 	RecipientName   string             `bson:"recipient_name" json:"recipient_name"`
+	RecipientPhone  string             `bson:"recipient_phone,omitempty" json:"recipient_phone,omitempty"`
 	ShippingAddress string             `bson:"shipping_address" json:"shipping_address"`
 	Items           []TransactionItem  `bson:"items" json:"items"`
 	ShopID          primitive.ObjectID `bson:"shop_id,omitempty" json:"shop_id,omitempty"` // satu pesanan = satu ruko

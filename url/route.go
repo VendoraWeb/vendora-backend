@@ -3,6 +3,7 @@ package url
 import (
 	"os"
 	"strings"
+	"sync"
 
 	"vendora/controller"
 
@@ -51,17 +52,50 @@ func isAllowedOrigin(origin string) bool {
 	return allowedOriginSet()[o] || isLocalOrigin(o)
 }
 
+var ensureIndexesOnce sync.Once
+
+// EnsureAllIndexes memastikan seluruh indeks koleksi dan paket sewa bawaan terpasang.
+// Dijalankan paralel agar singkat pada server lokal, perintah migrasi indeks (`cmd/ensure_indexes`),
+// dan pengujian integrasi, tanpa mengubah perilaku masing-masing fungsi Ensure*.
+func EnsureAllIndexes() {
+	tasks := []func(){
+		controller.EnsureOTPIndexes,
+		controller.EnsureChatIndexes,
+		controller.EnsureSessionIndexes,
+		controller.EnsureReviewIndexes,
+		controller.EnsureVoucherIndexes,
+		controller.EnsureWishlistIndexes,
+		controller.EnsureTierIndexes,
+		controller.EnsureRentalPlans,
+		controller.EnsureAnalyticsIndexes,
+		controller.EnsureCategoryQuotaIndexes,
+	}
+	var wg sync.WaitGroup
+	wg.Add(len(tasks))
+	for _, fn := range tasks {
+		go func(run func()) {
+			defer wg.Done()
+			run()
+		}(fn)
+	}
+	wg.Wait()
+}
+
+// EnsureAllIndexesOnce menjalankan EnsureAllIndexes maksimal sekali per proses
+// (dipakai di latar belakang pada cold start serverless agar tidak memblokir permintaan).
+func EnsureAllIndexesOnce() {
+	ensureIndexesOnce.Do(EnsureAllIndexes)
+}
+
+// SetupRoutes memasang indeks lalu mendaftarkan seluruh rute (server lokal & tes integrasi).
 func SetupRoutes(app *fiber.App) {
-	controller.EnsureOTPIndexes()
-	controller.EnsureChatIndexes()
-	controller.EnsureSessionIndexes()
-	controller.EnsureReviewIndexes()
-	controller.EnsureVoucherIndexes()
-	controller.EnsureWishlistIndexes()
-	controller.EnsureTierIndexes()
-	controller.EnsureRentalPlans()
-	controller.EnsureAnalyticsIndexes()
-	controller.EnsureCategoryQuotaIndexes()
+	EnsureAllIndexes()
+	SetupRoutesWithoutIndexes(app)
+}
+
+// SetupRoutesWithoutIndexes hanya mendaftarkan middleware CORS dan rute API tanpa menunggu
+// pembuatan indeks di database, sehingga cold start serverless (Vercel) berlangsung singkat.
+func SetupRoutesWithoutIndexes(app *fiber.App) {
 
 	// CORS satu pintu (main.go & api/index.go tidak memasang CORS sendiri)
 	app.Use(cors.New(cors.Config{
@@ -89,6 +123,11 @@ func SetupRoutes(app *fiber.App) {
 	api.Post("/auth/reset/start", controller.ResetStart)
 	api.Post("/auth/reset/complete", controller.ResetComplete)
 	api.Put("/user/profile", auth, controller.UpdateProfile)
+	api.Get("/user/addresses", auth, controller.ListAddresses)
+	api.Post("/user/addresses", auth, controller.CreateAddress)
+	api.Put("/user/addresses/:id", auth, controller.UpdateAddress)
+	api.Put("/user/addresses/:id/primary", auth, controller.SetPrimaryAddress)
+	api.Delete("/user/addresses/:id", auth, controller.DeleteAddress)
 	api.Get("/users", admin, controller.ListUsers) // data pribadi disamarkan (****)
 	api.Put("/user/:id/ban", admin, controller.BanUser)
 
@@ -122,6 +161,9 @@ func SetupRoutes(app *fiber.App) {
 	api.Get("/plans", controller.ListPlans) // paket sewa aktif (admin: ?all=1)
 	// Kuota ruko per kategori + daftar tunggu (K1–K3, controller/category_quota.go)
 	api.Get("/categories/quota", controller.GetCategoryQuotas)
+	// Ruko Siap Pakai: template jenis usaha & deskripsi otomatis (controller/ready_shop.go)
+	api.Get("/shop-templates/:category", controller.GetShopTemplate)
+	api.Post("/shop-templates/describe", seller, controller.DescribeProduct)
 	api.Post("/categories/:category/waitlist", seller, controller.JoinCategoryWaitlist)
 	api.Delete("/categories/:category/waitlist", seller, controller.LeaveCategoryWaitlist)
 	api.Post("/shop/rent", seller, controller.RentShop)

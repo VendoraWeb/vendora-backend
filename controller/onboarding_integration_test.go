@@ -74,7 +74,7 @@ func TestScenario25_SellerOnboarding(t *testing.T) {
 		t.Fatalf("penarikan tanpa rekening seharusnya 400 'atur rekening', dapat %d: %s", st, raw)
 	}
 
-	if st, _, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": "Kopi Awal", "price": 50000, "stock": 10, "category": "elektronik"}, sellerTok); st != 201 {
+	if st, _, raw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": shopID, "name": "Kopi Awal", "price": 50000, "stock": 10, "category": "elektronik", "images": photoOf(t, app, sellerTok)}, sellerTok); st != 201 {
 		t.Fatalf("product -> %d: %s", st, raw)
 	}
 	o = mine(sellerTok)
@@ -165,7 +165,7 @@ func TestScenario25_SellerOnboarding(t *testing.T) {
 	// ── Seller Grow dari awal: wajib mengatur tampilan ──
 	growID := rent(growTok, "Ruko Grow Awal", "grow")
 	apiReq(t, app, "PUT", "/api/shop/"+growID+"/status", map[string]string{"status": "active"}, adminTok)
-	apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": growID, "name": "Teh Awal", "price": 30000, "stock": 5, "category": "elektronik"}, growTok)
+	apiReq(t, app, "POST", "/api/product", map[string]interface{}{"shop_id": growID, "name": "Teh Awal", "price": 30000, "stock": 5, "category": "elektronik", "images": photoOf(t, app, growTok)}, growTok)
 	apiReq(t, app, "PATCH", "/api/shop/payout-account", map[string]interface{}{"bank_name": "GoPay", "account_number": "081299990000", "account_holder": "Budi Grow"}, growTok)
 	apiReq(t, app, "POST", "/api/shop/vouchers", voucher, growTok)
 	o = mine(growTok)

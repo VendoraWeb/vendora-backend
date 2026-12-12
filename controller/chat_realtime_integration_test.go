@@ -392,7 +392,7 @@ func TestScenarios29To35_RealtimeChatHubAndDisputeLock(t *testing.T) {
 	// Buat produk → checkout → kirim → buka sengketa pada room1
 	st, pBody, pRaw := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
 		"shop_id": shop1ID, "name": "Headset Uji Sengketa", "description": "Produk uji", "price": 150000, "stock": 5, "category": "elektronik",
-	}, seller1Tok)
+		"images": photoOf(t, app, seller1Tok)}, seller1Tok)
 	if st != http.StatusCreated {
 		t.Fatalf("add product failed (%d): %s", st, pRaw)
 	}

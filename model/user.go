@@ -15,8 +15,12 @@ type User struct {
 	// PhoneE164 adalah nomor yang sudah dinormalisasi (628xxxxxxxxx) untuk pencarian & OTP.
 	PhoneE164 string `bson:"phone_e164,omitempty" json:"-"`
 	Address   string `bson:"address" json:"address"`
-	Avatar    string `bson:"avatar" json:"avatar"`
-	Banned    bool   `bson:"banned" json:"banned"`
+	// Addresses hanya keluar lewat /user/addresses (pemiliknya sendiri), tidak ikut JSON lain.
+	Addresses []Address `bson:"addresses,omitempty" json:"-"`
+	// AddressRev naik tiap buku alamat berubah, untuk mencegah simpan bersamaan saling menimpa.
+	AddressRev int    `bson:"address_rev,omitempty" json:"-"`
+	Avatar     string `bson:"avatar" json:"avatar"`
+	Banned     bool   `bson:"banned" json:"banned"`
 	// Diset true setelah pengguna berhasil memasukkan OTP yang dikirim ke saluran tersebut.
 	EmailVerified bool               `bson:"email_verified" json:"email_verified"`
 	PhoneVerified bool               `bson:"phone_verified" json:"phone_verified"`

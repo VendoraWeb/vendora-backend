@@ -13,6 +13,7 @@ import (
 	"vendora/config"
 	"vendora/helper"
 	"vendora/model"
+	"vendora/wilayah"
 
 	"github.com/gofiber/fiber/v2"
 	"go.mongodb.org/mongo-driver/bson"
@@ -101,6 +102,9 @@ func resolveVariant(p model.Product, chosen map[string]string) (price float64, l
 
 // inferDestinationCoords menebak koordinat kota tujuan dari teks alamat pengiriman untuk visualisasi peta.
 func inferDestinationCoords(address string) model.GeoLocation {
+	if p, ok := wilayah.FindInText(address); ok {
+		return placeDestination(p)
+	}
 	lower := strings.ToLower(address)
 	switch {
 	case strings.Contains(lower, "surabaya"):
@@ -148,6 +152,8 @@ type CheckoutReq struct {
 	BuyerID         string         `json:"buyer_id"`
 	RecipientName   string         `json:"recipient_name"`
 	ShippingAddress string         `json:"shipping_address"`
+	AddressID       string         `json:"address_id"` // alamat dari buku alamat
+	Address         *AddressReq    `json:"address"`    // alamat sekali pakai, tidak disimpan
 	CourierCode     string         `json:"courier_code"`   // JNE, JNT, SICEPAT, INSTANT
 	PaymentMethod   string         `json:"payment_method"` // QRIS, VA_BCA, CARD, RETAIL
 	WaitPayment     bool           `json:"wait_payment"`   // true = buat invoice pending_payment dulu; false = bayar langsung terverifikasi
@@ -177,10 +183,9 @@ func Checkout(c *fiber.Ctx) error {
 	if authUser.Role != "buyer" && authUser.Role != "seller" {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Akun ini tidak bisa berbelanja")
 	}
-	req.RecipientName = strings.TrimSpace(req.RecipientName)
-	req.ShippingAddress = strings.TrimSpace(req.ShippingAddress)
-	if req.RecipientName == "" || len([]rune(req.ShippingAddress)) < 10 {
-		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Lengkapi nama penerima dan alamat pengiriman")
+	recipientName, recipientPhone, shippingAddress, dest, msg := checkoutAddress(req, authUser.Addresses)
+	if msg != "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, msg)
 	}
 
 	if strings.TrimSpace(req.BuyerID) != "" && strings.TrimSpace(req.BuyerID) != authUser.ID.Hex() {
@@ -365,7 +370,6 @@ func Checkout(c *fiber.Ctx) error {
 	now := time.Now()
 	nowDT := primitive.NewDateTimeFromTime(now)
 	expDT := primitive.NewDateTimeFromTime(now.Add(PaymentWindow))
-	dest := inferDestinationCoords(req.ShippingAddress)
 	origin := model.GeoLocation{
 		Label: "Gudang Ruko Penjual (Jakarta Pusat)",
 		City:  "Jakarta Pusat",
@@ -423,8 +427,9 @@ func Checkout(c *fiber.Ctx) error {
 		newTx := model.Transaction{
 			ID:               txID,
 			BuyerID:          buyerOID,
-			RecipientName:    req.RecipientName,
-			ShippingAddress:  req.ShippingAddress,
+			RecipientName:    recipientName,
+			RecipientPhone:   recipientPhone,
+			ShippingAddress:  shippingAddress,
 			Items:            items,
 			ShopID:           shopOID,
 			SubtotalAmount:   subtotal,
@@ -896,6 +901,7 @@ func ListTransactions(c *fiber.Ctx) error {
 			// Privasi data: admin tidak melihat alamat & nama penerima asli
 			transactions[i].ShippingAddress = helper.MaskAddress(transactions[i].ShippingAddress)
 			transactions[i].RecipientName = helper.MaskAddress(transactions[i].RecipientName)
+			transactions[i].RecipientPhone = maskRecipientPhone(transactions[i].RecipientPhone)
 		}
 	}
 
@@ -929,6 +935,7 @@ func GetTransaction(c *fiber.Ctx) error {
 	if authUser.Role == "admin" && tx.BuyerID != authUser.ID {
 		tx.ShippingAddress = helper.MaskAddress(tx.ShippingAddress)
 		tx.RecipientName = helper.MaskAddress(tx.RecipientName)
+		tx.RecipientPhone = maskRecipientPhone(tx.RecipientPhone)
 	}
 	return helper.SuccessResponse(c, fiber.StatusOK, "Transaction retrieved successfully", tx)
 }
