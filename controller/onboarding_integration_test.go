@@ -56,14 +56,14 @@ func TestScenario25_SellerOnboarding(t *testing.T) {
 	voucher := map[string]interface{}{"code": "AWAL10", "type": "percent", "value": 10, "max_discount": 10000,
 		"quota": 5, "ends_at": time.Now().AddDate(0, 1, 0).Format("2006-01-02")}
 
-	// ── Seller Basic: ruko baru, menunggu verifikasi ──
+	// ── Seller Basic: ruko baru langsung aktif setelah bayar sewa ──
 	shopID := rent(sellerTok, "Ruko Langkah Awal", "basic")
 	o := mine(sellerTok)
-	if len(o.steps) != 5 || o.total != 4 || o.done != 0 || o.complete {
+	if len(o.steps) != 5 || o.total != 4 || o.done != 1 || o.complete {
 		t.Fatalf("ruko baru: done=%d total=%d complete=%v", o.done, o.total, o.complete)
 	}
-	if o.steps["theme"]["locked"] != true || o.steps["shop_active"]["done"] != false || o.payout != nil {
-		t.Fatalf("basic: tampilan harus terkunci, ruko belum aktif, belum ada rekening: %s", o.raw)
+	if o.steps["theme"]["locked"] != true || o.steps["shop_active"]["done"] != true || o.payout != nil {
+		t.Fatalf("basic: tampilan harus terkunci, ruko langsung aktif, belum ada rekening: %s", o.raw)
 	}
 
 	apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok)

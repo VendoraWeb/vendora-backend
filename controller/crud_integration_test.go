@@ -212,8 +212,8 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 	}
 	shopData := rentBody["data"].(map[string]interface{})["shop"].(map[string]interface{})
 	shopID := shopData["id"].(string)
-	if shopData["status"] != "pending" {
-		t.Fatalf("ruko baru harus pending, dapat %v", shopData["status"])
+	if shopData["status"] != "active" {
+		t.Fatalf("ruko baru harus langsung active, dapat %v", shopData["status"])
 	}
 
 	// Read mine & detail by ID

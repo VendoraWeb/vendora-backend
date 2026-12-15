@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"vendora/controller"
 
@@ -111,17 +112,26 @@ func SetupRoutesWithoutIndexes(app *fiber.App) {
 	admin := controller.RequireAdmin
 	seller := controller.RequireRole("seller", "admin")
 
-	// ── Akun ──
-	api.Post("/register", controller.Register)
-	api.Post("/login", controller.Login) // email/nomor HP + kata sandi
+	// ── Akun (dengan rate limiting pada endpoint sensitif) ──
+	rlLogin := controller.RateLimit("login", 10, time.Minute)
+	rlRegister := controller.RateLimit("register", 10, time.Minute)
+	rlOTPSend := controller.RateLimit("otp_send", 5, 5*time.Minute)
+	rlOTPVerify := controller.RateLimit("otp_verify", 10, 5*time.Minute)
+	rlResetStart := controller.RateLimit("reset_start", 5, 5*time.Minute)
+	rlResetComplete := controller.RateLimit("reset_complete", 10, 5*time.Minute)
+	rlReport := controller.RateLimit("reports", 10, 10*time.Minute)
+	rlShopVisit := controller.RateLimit("shop_visit", 30, time.Minute)
+
+	api.Post("/register", rlRegister, controller.Register)
+	api.Post("/login", rlLogin, controller.Login) // email/nomor HP + kata sandi
 	api.Post("/logout", controller.Logout)
 	api.Get("/me", auth, controller.GetMe)
 	api.Get("/user/me", auth, controller.GetMe)
 	api.Get("/me/following", auth, controller.ListFollowing)
-	api.Post("/auth/otp/send", controller.SendOTP)
-	api.Post("/auth/otp/verify", controller.VerifyOTP)
-	api.Post("/auth/reset/start", controller.ResetStart)
-	api.Post("/auth/reset/complete", controller.ResetComplete)
+	api.Post("/auth/otp/send", rlOTPSend, controller.SendOTP)
+	api.Post("/auth/otp/verify", rlOTPVerify, controller.VerifyOTP)
+	api.Post("/auth/reset/start", rlResetStart, controller.ResetStart)
+	api.Post("/auth/reset/complete", rlResetComplete, controller.ResetComplete)
 	api.Put("/user/profile", auth, controller.UpdateProfile)
 	api.Get("/user/addresses", auth, controller.ListAddresses)
 	api.Post("/user/addresses", auth, controller.CreateAddress)
@@ -141,7 +151,7 @@ func SetupRoutesWithoutIndexes(app *fiber.App) {
 	api.Get("/shops", controller.ListShops)
 	api.Post("/shops/:id/follow", auth, controller.FollowShop)
 	api.Delete("/shops/:id/follow", auth, controller.UnfollowShop)
-	api.Post("/shops/:id/visit", controller.RecordShopVisit) // penghitung kunjungan harian, tanpa data pengunjung
+	api.Post("/shops/:id/visit", rlShopVisit, controller.RecordShopVisit) // penghitung kunjungan harian, tanpa data pengunjung
 	api.Get("/shop/mine", auth, controller.MyShop)
 	// Voucher toko (diskon ditanggung penjual; satu voucher per ruko/pesanan).
 	// Didaftarkan sebelum /shop/:id supaya "vouchers" tidak terbaca sebagai ID ruko.
@@ -202,7 +212,13 @@ func SetupRoutesWithoutIndexes(app *fiber.App) {
 	api.Post("/transaction/:id/confirm-received", auth, controller.ConfirmOrderReceived)
 	api.Get("/transaction/:id/track", auth, controller.GetOrderTracking)
 
-	// Pembayaran real-time & dompet escrow penjual
+	// Pembayaran real-time (Midtrans Snap + fallback simulasi) & dompet escrow penjual
+	api.Get("/payment/config", controller.GetPaymentConfig)
+	api.Post("/payment/midtrans/snap", auth, controller.CreateMidtransSnap)
+	api.Post("/payment/midtrans/sync", auth, controller.SyncMidtransStatus)
+	api.Post("/payment/midtrans/shop-snap", seller, controller.CreateShopRentalMidtransSnap)
+	api.Post("/payment/midtrans/shop-sync", seller, controller.SyncShopRentalMidtransStatus)
+	api.Post("/payment/midtrans/webhook", controller.MidtransWebhook) // verifikasi SHA-512 signature_key dari Midtrans
 	api.Get("/payment/:id/status", auth, controller.GetPaymentStatus)
 	api.Post("/payment/:id/pay", auth, controller.PayTransaction)
 	api.Get("/wallet/summary", auth, controller.GetWalletSummary)
@@ -214,8 +230,8 @@ func SetupRoutesWithoutIndexes(app *fiber.App) {
 	api.Put("/dispute/:id/reply", auth, controller.ReplyDispute)
 	api.Put("/dispute/:id/resolve", admin, controller.ResolveDispute)
 
-	// Laporan pelanggaran produk / toko (boleh tanpa masuk)
-	api.Post("/reports", controller.CreateReport)
+	// Laporan pelanggaran produk / toko (boleh tanpa masuk, dibatasi rate limit)
+	api.Post("/reports", rlReport, controller.CreateReport)
 
 	// ── Konsol admin: semua rute /api/admin/* wajib admin ──
 	adminAPI := api.Group("/admin", admin)

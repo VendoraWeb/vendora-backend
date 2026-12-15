@@ -177,6 +177,90 @@ func CreateNotification(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Judul maksimal 120 karakter dan isi maksimal 500 karakter")
 	}
 
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	// Penjual hanya boleh mengirim promo ke pengikut (followers) rukonya sendiri dengan kuota harian.
+	if authUser.Role != "admin" {
+		const sellerPromoDailyQuota = 2
+
+		var shop model.Shop
+		if err := config.DB.Collection("shops").FindOne(ctx, bson.M{"owner_id": authUser.ID}).Decode(&shop); err != nil {
+			return helper.ErrorResponse(c, fiber.StatusForbidden, "Kamu harus memiliki ruko terlebih dahulu untuk mengirim promo")
+		}
+		if effectiveStatus(&shop) != "active" {
+			return helper.ErrorResponse(c, fiber.StatusForbidden, "Ruko harus dalam status aktif untuk mengirim notifikasi promo")
+		}
+
+		since := primitive.NewDateTimeFromTime(time.Now().Add(-24 * time.Hour))
+		batches, err := config.DB.Collection("notifications").Distinct(ctx, "broadcast_id", bson.M{
+			"shop_id":      shop.ID,
+			"type":         "promo",
+			"broadcast_id": bson.M{"$exists": true, "$ne": ""},
+			"created_at":   bson.M{"$gte": since},
+		})
+		if err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal memeriksa kuota promo harian")
+		}
+		if len(batches) >= sellerPromoDailyQuota {
+			return helper.ErrorResponse(c, fiber.StatusTooManyRequests, fmt.Sprintf("Kuota promo harian habis (maksimal %d kali per 24 jam per ruko).", sellerPromoDailyQuota))
+		}
+
+		cur, err := config.DB.Collection("follows").Find(ctx, bson.M{"shop_id": shop.ID})
+		if err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal memuat daftar pengikut ruko")
+		}
+		var follows []model.Follow
+		if err := cur.All(ctx, &follows); err != nil {
+			cur.Close(ctx)
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal membaca daftar pengikut ruko")
+		}
+		cur.Close(ctx)
+
+		if len(follows) == 0 {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Ruko kamu belum memiliki pengikut. Notifikasi promo hanya dikirim ke pembeli yang mengikuti tokomu.")
+		}
+
+		batchID := primitive.NewObjectID().Hex()
+		nowDT := primitive.NewDateTimeFromTime(time.Now())
+		link := strings.TrimSpace(req.Link)
+		if link == "" {
+			link = "index.html?shop=" + shop.Name
+		}
+		docs := make([]interface{}, 0, len(follows))
+		for _, f := range follows {
+			if f.UserID.IsZero() || f.UserID == authUser.ID {
+				continue
+			}
+			docs = append(docs, model.Notification{
+				ID:          primitive.NewObjectID(),
+				UserID:      f.UserID,
+				ShopID:      shop.ID,
+				BroadcastID: batchID,
+				Type:        "promo",
+				Title:       req.Title,
+				Message:     req.Message,
+				Link:        link,
+				Image:       strings.TrimSpace(req.Image),
+				CreatedAt:   nowDT,
+			})
+		}
+		if len(docs) == 0 {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Belum ada pengikut aktif yang dapat menerima promo.")
+		}
+		if _, err := config.DB.Collection("notifications").InsertMany(ctx, docs); err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal mengirim notifikasi promo ke pengikut")
+		}
+
+		return helper.SuccessResponse(c, fiber.StatusCreated, fmt.Sprintf("Promo berhasil dikirim ke %d pengikut ruko", len(docs)), fiber.Map{
+			"shop_id":      shop.ID,
+			"broadcast_id": batchID,
+			"sent_to":      len(docs),
+			"quota_used":   len(batches) + 1,
+			"quota_limit":  sellerPromoDailyQuota,
+		})
+	}
+
 	notif := model.Notification{
 		ID:        primitive.NewObjectID(),
 		Type:      req.Type,
@@ -187,22 +271,18 @@ func CreateNotification(c *fiber.Ctx) error {
 		CreatedAt: primitive.NewDateTimeFromTime(time.Now()),
 	}
 
-	if req.UserID != "" && authUser.Role == "admin" {
+	if req.UserID != "" {
 		if oid, err := primitive.ObjectIDFromHex(req.UserID); err == nil {
 			notif.UserID = oid
 		}
 	}
 	if notif.UserID.IsZero() {
-		// Penjual hanya boleh broadcast ke pembeli; admin bebas memilih target
-		if authUser.Role != "admin" || req.TargetRole == "" {
+		if req.TargetRole == "" {
 			notif.TargetRole = "buyer"
 		} else {
 			notif.TargetRole = req.TargetRole
 		}
 	}
-
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
 
 	if _, err := config.DB.Collection("notifications").InsertOne(ctx, notif); err != nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyimpan notifikasi")

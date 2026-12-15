@@ -233,19 +233,21 @@ func RentShop(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusConflict, "Harga berubah, muat ulang")
 	}
 	now := time.Now()
+	nowDT := primitive.NewDateTimeFromTime(now)
 	shop := model.Shop{
 		ID:              shopID,
 		Name:            req.Name,
 		Description:     strings.TrimSpace(req.Description),
 		OwnerID:         u.ID,
-		Status:          "pending", // aktif setelah diverifikasi admin
+		Status:          "active", // langsung aktif setelah pembayaran sewa selesai
+		ApprovedAt:      &nowDT,
 		RentalPrice:     q.Total,
 		RentalExpires:   primitive.NewDateTimeFromTime(now.AddDate(0, 0, q.TotalDays)),
 		PlanID:          plan.ID,
 		Category:        req.Category,
 		PriceMultiplier: q.Multiplier,
 		BaseRentalPrice: q.BaseTotal,
-		CreatedAt:       primitive.NewDateTimeFromTime(now),
+		CreatedAt:       nowDT,
 	}
 	if _, err := shopsCol().InsertOne(ctx, shop); err != nil {
 		undoTrial()
@@ -262,7 +264,7 @@ func RentShop(c *fiber.Ctx) error {
 	_, _ = usersCol().UpdateOne(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{
 		"has_shop": true, "shop_id": shop.ID, "shop_name": shop.Name}})
 
-	return helper.SuccessResponse(c, fiber.StatusCreated, "Ruko berhasil disewa dan menunggu verifikasi admin", fiber.Map{
+	return helper.SuccessResponse(c, fiber.StatusCreated, "Ruko berhasil disewa dan langsung aktif", fiber.Map{
 		"shop": publicShop(ctx, &shop, u), "quote": q})
 }
 
@@ -503,6 +505,9 @@ func RenewShop(c *fiber.Ctx) error {
 	u := currentUser(c)
 	if !isShopOwner(s, u.ID) && !isAdmin(u) {
 		return helper.ErrorResponse(c, fiber.StatusForbidden, "Hanya pemilik ruko yang bisa memperpanjang sewa")
+	}
+	if isShopOwner(s, u.ID) && !isAdmin(u) && s.Status == "suspended" {
+		return helper.ErrorResponse(c, fiber.StatusForbidden, "Ruko sedang ditangguhkan admin dan tidak dapat diperpanjang. Hubungi admin.")
 	}
 	plan := planForShop(ctx, s)
 	if strings.TrimSpace(req.Plan) != "" {

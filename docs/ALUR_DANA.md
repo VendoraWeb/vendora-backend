@@ -72,7 +72,7 @@ Semua periode ada di satu tempat, `controller/escrow_periods.go`. Nilai di bawah
 
 Nilai env berupa jam dan boleh pecahan (misalnya `72` atau `0.5`). Nilai kosong, bukan angka, nol, atau negatif diabaikan, dan nilai bawaan yang dipakai.
 
-**Catatan tentang "3 hari":** panduan pengembangan menyebut auto-selesai 3 hari. Itu keliru. Nilai yang berlaku di kode adalah **7 hari** dan dapat ditimpa lewat `AUTO_COMPLETE_HOURS`. Teks halaman Bantuan (`frontend/bantuan.html`) juga menyebut 7 hari, dan notifikasi "Pesanan Dikirim" ke pembeli menghitung jumlah hari dari `AutoCompleteDuration()`.
+**Periode auto-selesai yang berlaku:** Nilai resmi yang berlaku di kode adalah **7 hari** (`DefaultAutoComplete`) dan dapat ditimpa lewat `AUTO_COMPLETE_HOURS`. Teks halaman Bantuan (`frontend/bantuan.html`) juga menyebut 7 hari, dan notifikasi "Pesanan Dikirim" ke pembeli menghitung jumlah hari dari `AutoCompleteDuration()`.
 
 ## 4. Rumus pembagian dana per ruko
 

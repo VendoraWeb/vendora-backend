@@ -126,7 +126,7 @@ Browser (Pembeli / Penjual / Admin)
                                                Change Stream / fallback sync
 ```
 
-> **Aturan Bukti Sengketa:** Begitu sengketa dibuka pada percakapan `(shop_id, buyer_id)`, seluruh aksi `edit` dan `delete` di percakapan tersebut dikunci (`chat_locked_dispute`) dan riwayat audit (`edit_history`, `original_text`) disimpan di MongoDB tanpa diekspos ke klien biasa. *(Catatan jujur: mekanisme penguncian edit/hapus chat otomatis saat sengketa escrow dibuka tidak ditemukan padanan langsung dalam pencarian ini dan masih perlu verifikasi lanjutan.)*
+> **Aturan Bukti Sengketa:** Begitu sengketa dibuka pada percakapan `(shop_id, buyer_id)`, seluruh aksi `edit` dan `delete` di percakapan tersebut dikunci (`chat_locked_dispute`, diimplementasikan di `controller/chat_service.go`, `controller/chat_ws.go`, dan `chathub/rules.go`) dan riwayat audit (`edit_history`, `original_text`) disimpan di MongoDB tanpa diekspos ke klien biasa.
 
 ### Tabel CRUD Fitur Chat
 

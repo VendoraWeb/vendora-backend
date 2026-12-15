@@ -56,11 +56,15 @@ type Transaction struct {
 	ReleasedAt      *primitive.DateTime `bson:"released_at,omitempty" json:"released_at,omitempty"`           // Waktu dana cair ke penjual
 
 	// Pembayaran Real-Time & Keamanan
-	PaymentMethod    string              `bson:"payment_method,omitempty" json:"payment_method,omitempty"`         // QRIS, VA_BCA, VA_MANDIRI, CARD, EWALLET
-	PaymentCode      string              `bson:"payment_code,omitempty" json:"payment_code,omitempty"`             // Nomor VA / QR String
-	PaymentToken     string              `bson:"payment_token,omitempty" json:"payment_token,omitempty"`           // Signature keamanan transaksi
-	PaymentExpiresAt *primitive.DateTime `bson:"payment_expires_at,omitempty" json:"payment_expires_at,omitempty"` // Batas waktu bayar (15 menit)
-	PaidAt           *primitive.DateTime `bson:"paid_at,omitempty" json:"paid_at,omitempty"`
+	PaymentMethod       string              `bson:"payment_method,omitempty" json:"payment_method,omitempty"`               // QRIS, VA_BCA, VA_MANDIRI, CARD, EWALLET, MIDTRANS
+	PaymentCode         string              `bson:"payment_code,omitempty" json:"payment_code,omitempty"`                   // Nomor VA / QR String
+	PaymentToken        string              `bson:"payment_token,omitempty" json:"payment_token,omitempty"`                 // Signature keamanan transaksi
+	PaymentExpiresAt    *primitive.DateTime `bson:"payment_expires_at,omitempty" json:"payment_expires_at,omitempty"`       // Batas waktu bayar (15 menit)
+	PaidAt              *primitive.DateTime `bson:"paid_at,omitempty" json:"paid_at,omitempty"`
+	MidtransOrderID     string              `bson:"midtrans_order_id,omitempty" json:"midtrans_order_id,omitempty"`         // ID order di Midtrans (VDR-...)
+	MidtransSnapToken   string              `bson:"midtrans_snap_token,omitempty" json:"midtrans_snap_token,omitempty"`     // Snap token untuk popup pembayaran
+	MidtransRedirectURL string              `bson:"midtrans_redirect_url,omitempty" json:"midtrans_redirect_url,omitempty"` // URL halaman bayar Midtrans
+	MidtransStatus      string              `bson:"midtrans_status,omitempty" json:"midtrans_status,omitempty"`             // pending, settlement, capture, expire, cancel, deny
 
 	// Kurir & Pelacakan Peta (Map Tracking)
 	CourierCode      string          `bson:"courier_code,omitempty" json:"courier_code,omitempty"`           // JNE, JNT, SICEPAT, INSTANT
