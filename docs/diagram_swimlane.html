@@ -1,0 +1,884 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Diagram Swimlane Alur Kerja Vendora</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #cbd5e1;
+
+      --teal-main: #0f766e;
+      --teal-soft: #f0fdfa;
+      --teal-badge: #ccfbf1;
+      --teal-border: #5eead4;
+
+      --gray-main: #475569;
+      --gray-soft: #f8fafc;
+      --gray-badge: #e2e8f0;
+      --gray-border: #cbd5e1;
+
+      --purple-main: #6d28d9;
+      --purple-soft: #f5f3ff;
+      --purple-badge: #ede9fe;
+      --purple-border: #c4b5fd;
+
+      --coral-main: #e11d48;
+      --coral-soft: #fff1f2;
+      --coral-badge: #ffe4e6;
+      --coral-border: #fda4af;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      padding: 28px 20px 64px;
+      font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.45;
+    }
+
+    .page {
+      max-width: 1120px;
+      margin: 0 auto;
+    }
+
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px 24px;
+      margin-bottom: 24px;
+      box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+    }
+
+    .topbar h1 {
+      margin: 0 0 4px;
+      font-size: 22px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .topbar p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 13.5px;
+    }
+
+    .actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .toggle-label {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text);
+      background: #f1f5f9;
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 10px;
+      cursor: pointer;
+      user-select: none;
+    }
+
+    .toggle-label input {
+      accent-color: var(--teal-main);
+      width: 15px;
+      height: 15px;
+      cursor: pointer;
+    }
+
+    .btn-print {
+      background: #0f172a;
+      color: #ffffff;
+      border: none;
+      border-radius: 10px;
+      padding: 9px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+
+    .btn-print:hover {
+      background: #1e293b;
+    }
+
+    .legend {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .legend-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 6px 12px;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .dot {
+      width: 11px;
+      height: 11px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot.teal { background: var(--teal-main); }
+    .dot.gray { background: var(--gray-main); }
+    .dot.purple { background: var(--purple-main); }
+    .dot.coral { background: var(--coral-main); }
+
+    .diagram-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 24px;
+      margin-bottom: 28px;
+      box-shadow: 0 3px 14px rgba(15, 23, 42, 0.04);
+      page-break-inside: avoid;
+    }
+
+    .diagram-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 16px;
+    }
+
+    .diagram-header h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      color: var(--text);
+    }
+
+    .diagram-tag {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--muted);
+      background: #f1f5f9;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+
+    .swimlane-wrap {
+      position: relative;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow: hidden;
+      background: #ffffff;
+    }
+
+    .swimlane-grid {
+      position: relative;
+      display: grid;
+      width: 100%;
+    }
+
+    .swimlane-grid.cols-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    .swimlane-grid.cols-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .lane-header {
+      padding: 12px 10px;
+      text-align: center;
+      font-weight: 700;
+      font-size: 13.5px;
+      color: #ffffff;
+      border-right: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    .lane-header:last-child {
+      border-right: none;
+    }
+
+    .lane-header small {
+      display: block;
+      font-weight: 500;
+      font-size: 11px;
+      opacity: 0.9;
+      margin-top: 2px;
+    }
+
+    .lane-header.teal { background: var(--teal-main); }
+    .lane-header.gray { background: var(--gray-main); }
+    .lane-header.purple { background: var(--purple-main); }
+    .lane-header.coral { background: var(--coral-main); }
+
+    .lane-bg {
+      position: absolute;
+      top: 52px;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      display: grid;
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .lane-bg.cols-4 { grid-template-columns: repeat(4, 1fr); }
+    .lane-bg.cols-3 { grid-template-columns: repeat(3, 1fr); }
+
+    .lane-col {
+      border-right: 1px dashed #cbd5e1;
+    }
+
+    .lane-col:last-child {
+      border-right: none;
+    }
+
+    .lane-col.teal { background: var(--teal-soft); }
+    .lane-col.gray { background: var(--gray-soft); }
+    .lane-col.purple { background: var(--purple-soft); }
+    .lane-col.coral { background: var(--coral-soft); }
+
+    .steps-layer {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      row-gap: 26px;
+      column-gap: 16px;
+      padding: 22px 16px 26px;
+    }
+
+    .steps-layer.cols-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .steps-layer.cols-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+    .arrows-svg {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 1;
+      overflow: visible;
+    }
+
+    .node {
+      position: relative;
+      background: #ffffff;
+      border-radius: 10px;
+      padding: 10px 12px;
+      border: 1.5px solid var(--border);
+      box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      min-height: 58px;
+    }
+
+    .node.teal { border-color: var(--teal-border); }
+    .node.gray { border-color: var(--gray-border); }
+    .node.purple { border-color: var(--purple-border); }
+    .node.coral { border-color: var(--coral-border); }
+
+    .node.koreksi {
+      box-shadow: 0 0 0 2px rgba(15, 118, 110, 0.14), 0 3px 8px rgba(15, 23, 42, 0.06);
+    }
+
+    .node-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 11.5px;
+      font-weight: 700;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .node.teal .node-num { background: var(--teal-badge); color: var(--teal-main); }
+    .node.gray .node-num { background: var(--gray-badge); color: var(--gray-main); }
+    .node.purple .node-num { background: var(--purple-badge); color: var(--purple-main); }
+    .node.coral .node-num { background: var(--coral-badge); color: var(--coral-main); }
+
+    .node-body {
+      min-width: 0;
+    }
+
+    .node-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--text);
+      margin-bottom: 2px;
+    }
+
+    .node-sub {
+      font-size: 11.8px;
+      color: var(--muted);
+    }
+
+    .pill-k {
+      display: inline-block;
+      margin-top: 4px;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--teal-main);
+      background: var(--teal-badge);
+      padding: 1px 6px;
+      border-radius: 999px;
+    }
+
+    .notes-box {
+      margin-top: 16px;
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-left: 4px solid var(--gray-main);
+      border-radius: 8px;
+      padding: 12px 16px;
+      font-size: 13px;
+      color: #334155;
+    }
+
+    .notes-box strong {
+      color: var(--text);
+    }
+
+    .notes-box ol {
+      margin: 6px 0 0 18px;
+      padding: 0;
+    }
+
+    .notes-box li {
+      margin-bottom: 4px;
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    @media print {
+      body {
+        background: #ffffff;
+        padding: 0;
+      }
+      .topbar .actions {
+        display: none;
+      }
+      .topbar, .diagram-card {
+        box-shadow: none;
+        border-color: #cbd5e1;
+      }
+      .diagram-card {
+        break-inside: avoid;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <header class="topbar">
+      <div>
+        <h1>Diagram Swimlane Alur Kerja Vendora</h1>
+        <p>Marketplace Ruko Virtual (Murni Daring) &middot; 3 Role Pengguna (buyer, seller, admin) + Aktor Sistem</p>
+      </div>
+      <div class="actions">
+        <label class="toggle-label">
+          <input type="checkbox" id="toggle-koreksi2" />
+          Tampilkan Koreksi 2 (Daftar Buyer Paralel di Diagram 1)
+        </label>
+        <button class="btn-print" onclick="window.print()">Cetak / Simpan PDF</button>
+      </div>
+    </header>
+
+    <div class="legend">
+      <div class="legend-item"><span class="dot teal"></span><strong>Pembeli (buyer)</strong> &mdash; Daftar lewat /api/register</div>
+      <div class="legend-item"><span class="dot gray"></span><strong>Sistem</strong> &mdash; Aktor otomatis (backend, escrow, penyapu, notifikasi)</div>
+      <div class="legend-item"><span class="dot purple"></span><strong>Penjual (seller)</strong> &mdash; Daftar lewat /api/register</div>
+      <div class="legend-item"><span class="dot coral"></span><strong>Admin (admin)</strong> &mdash; Dibuat lewat database/seed</div>
+    </div>
+
+    <!-- DIAGRAM 1 -->
+    <section class="diagram-card" id="card-d1">
+      <div class="diagram-header">
+        <h2>Diagram 1: Daftar Seller, Sewa Ruko, Produk, dan Interaksi Pembeli</h2>
+        <span class="diagram-tag" id="tag-d1">4 Lajur &middot; 11 Langkah (Termasuk Koreksi 1)</span>
+      </div>
+
+      <div class="swimlane-wrap" data-diagram="d1">
+        <div class="swimlane-grid cols-4">
+          <div class="lane-header teal">Pembeli<small>buyer</small></div>
+          <div class="lane-header gray">Sistem<small>aktor otomatis</small></div>
+          <div class="lane-header purple">Penjual<small>seller</small></div>
+          <div class="lane-header coral">Admin<small>admin</small></div>
+        </div>
+        <div class="lane-bg cols-4">
+          <div class="lane-col teal"></div>
+          <div class="lane-col gray"></div>
+          <div class="lane-col purple"></div>
+          <div class="lane-col coral"></div>
+        </div>
+        <svg class="arrows-svg" id="svg-d1"></svg>
+
+        <div class="steps-layer cols-4" id="steps-d1">
+          <!-- Optional Koreksi 2 Row 1 & 2 (Buyer registration parallel) -->
+          <div class="node teal koreksi k2-node hidden" id="d1-p0" style="grid-column: 1; grid-row: 1;">
+            <span class="node-num">1a</span>
+            <div class="node-body">
+              <div class="node-title">Daftar buyer</div>
+              <div class="node-sub">Isi data dan OTP</div>
+              <span class="pill-k">Koreksi 2</span>
+            </div>
+          </div>
+          <div class="node gray koreksi k2-node hidden" id="d1-s0" style="grid-column: 2; grid-row: 2;">
+            <span class="node-num">2a</span>
+            <div class="node-body">
+              <div class="node-title">Buat akun dan sesi</div>
+              <div class="node-sub">Token sesi Bearer</div>
+              <span class="pill-k">Koreksi 2</span>
+            </div>
+          </div>
+
+          <!-- Standard 11 steps -->
+          <div class="node purple" id="d1-1" style="grid-column: 3; grid-row: 1;">
+            <span class="node-num">1</span>
+            <div class="node-body">
+              <div class="node-title">Daftar seller</div>
+              <div class="node-sub">Isi data dan OTP</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d1-2" style="grid-column: 2; grid-row: 2;">
+            <span class="node-num">2</span>
+            <div class="node-body">
+              <div class="node-title">Buat akun</div>
+              <div class="node-sub">Token sesi Bearer</div>
+            </div>
+          </div>
+
+          <div class="node purple" id="d1-3" style="grid-column: 3; grid-row: 3;">
+            <span class="node-num">3</span>
+            <div class="node-body">
+              <div class="node-title">Sewa ruko</div>
+              <div class="node-sub">Pilih paket sewa</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d1-4" style="grid-column: 2; grid-row: 4;">
+            <span class="node-num">4</span>
+            <div class="node-body">
+              <div class="node-title">Buat pengajuan</div>
+              <div class="node-sub">Status pending</div>
+            </div>
+          </div>
+
+          <div class="node coral" id="d1-5" style="grid-column: 4; grid-row: 5;">
+            <span class="node-num">5</span>
+            <div class="node-body">
+              <div class="node-title">Verifikasi ruko</div>
+              <div class="node-sub">Aktif / tangguhkan</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d1-6" style="grid-column: 2; grid-row: 6;">
+            <span class="node-num">6</span>
+            <div class="node-body">
+              <div class="node-title">Ruko aktif</div>
+              <div class="node-sub">Kirim notifikasi</div>
+            </div>
+          </div>
+
+          <div class="node purple" id="d1-7" style="grid-column: 3; grid-row: 7;">
+            <span class="node-num">7</span>
+            <div class="node-body">
+              <div class="node-title">Kelola produk</div>
+              <div class="node-sub">Produk dan voucher</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d1-8" style="grid-column: 2; grid-row: 8;">
+            <span class="node-num">8</span>
+            <div class="node-body">
+              <div class="node-title">Cek kuota paket</div>
+              <div class="node-sub">Tampil di katalog</div>
+            </div>
+          </div>
+
+          <div class="node teal koreksi" id="d1-9" style="grid-column: 1; grid-row: 9;">
+            <span class="node-num">9</span>
+            <div class="node-body">
+              <div class="node-title">Jelajah katalog</div>
+              <div class="node-sub">Cari dan wishlist</div>
+              <span class="pill-k">Koreksi 1</span>
+            </div>
+          </div>
+
+          <div class="node teal koreksi" id="d1-10" style="grid-column: 1; grid-row: 10;">
+            <span class="node-num">10</span>
+            <div class="node-body">
+              <div class="node-title">Chat penjual</div>
+              <div class="node-sub">Tanya stok produk</div>
+              <span class="pill-k">Koreksi 1</span>
+            </div>
+          </div>
+
+          <div class="node purple koreksi" id="d1-11" style="grid-column: 3; grid-row: 11;">
+            <span class="node-num">11</span>
+            <div class="node-body">
+              <div class="node-title">Balas chat</div>
+              <div class="node-sub">Lewat ruang chat</div>
+              <span class="pill-k">Koreksi 1</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="notes-box">
+        <strong>Catatan Koreksi 1:</strong> Langkah 9&ndash;11 memastikan lajur Pembeli aktif memakai hasil kerja penjual dan admin melalui fitur katalog, wishlist (<code>controller/wishlist.go</code>), dan ruang chat DM Pembeli &harr; Penjual (<code>controller/chat.go</code>, <code>controller/chat_service.go</code>).
+      </div>
+    </section>
+
+    <!-- DIAGRAM 2 -->
+    <section class="diagram-card" id="card-d2">
+      <div class="diagram-header">
+        <h2>Diagram 2: Transaksi dengan Escrow</h2>
+        <span class="diagram-tag">3 Lajur Aktif &middot; 8 Langkah (Lajur Admin Dihapus karena Tidak Terlibat)</span>
+      </div>
+
+      <div class="swimlane-wrap" data-diagram="d2">
+        <div class="swimlane-grid cols-3">
+          <div class="lane-header teal">Pembeli<small>buyer</small></div>
+          <div class="lane-header gray">Sistem<small>aktor otomatis</small></div>
+          <div class="lane-header purple">Penjual<small>seller</small></div>
+        </div>
+        <div class="lane-bg cols-3">
+          <div class="lane-col teal"></div>
+          <div class="lane-col gray"></div>
+          <div class="lane-col purple"></div>
+        </div>
+        <svg class="arrows-svg" id="svg-d2"></svg>
+
+        <div class="steps-layer cols-3" id="steps-d2">
+          <div class="node teal" id="d2-1" style="grid-column: 1; grid-row: 1;">
+            <span class="node-num">1</span>
+            <div class="node-body">
+              <div class="node-title">Checkout</div>
+              <div class="node-sub">Kurir dan voucher</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d2-2" style="grid-column: 2; grid-row: 2;">
+            <span class="node-num">2</span>
+            <div class="node-body">
+              <div class="node-title">Buat pesanan</div>
+              <div class="node-sub">Hitung ulang total</div>
+            </div>
+          </div>
+
+          <div class="node teal" id="d2-3" style="grid-column: 1; grid-row: 3;">
+            <span class="node-num">3</span>
+            <div class="node-body">
+              <div class="node-title">Bayar (simulasi)</div>
+              <div class="node-sub">Batas 15 menit</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d2-4" style="grid-column: 2; grid-row: 4;">
+            <span class="node-num">4</span>
+            <div class="node-body">
+              <div class="node-title">Tahan dana</div>
+              <div class="node-sub">Escrow held</div>
+            </div>
+          </div>
+
+          <div class="node purple" id="d2-5" style="grid-column: 3; grid-row: 5;">
+            <span class="node-num">5</span>
+            <div class="node-body">
+              <div class="node-title">Konfirmasi</div>
+              <div class="node-sub">Batas 24 jam</div>
+            </div>
+          </div>
+
+          <div class="node purple" id="d2-6" style="grid-column: 3; grid-row: 6;">
+            <span class="node-num">6</span>
+            <div class="node-body">
+              <div class="node-title">Kirim barang</div>
+              <div class="node-sub">Status dikirim</div>
+            </div>
+          </div>
+
+          <div class="node teal" id="d2-7" style="grid-column: 1; grid-row: 7;">
+            <span class="node-num">7</span>
+            <div class="node-body">
+              <div class="node-title">Terima barang</div>
+              <div class="node-sub">Auto-selesai 7 hari</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d2-8" style="grid-column: 2; grid-row: 8;">
+            <span class="node-num">8</span>
+            <div class="node-body">
+              <div class="node-title">Cairkan dana</div>
+              <div class="node-sub">Ke saldo penjual</div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="notes-box">
+        <strong>Cabang Proses (Dijelaskan di Teks):</strong>
+        <ol>
+          <li>Belum dibayar melewati <strong>15 menit</strong>: pesanan <code>cancelled</code>, stok produk dan kuota voucher dikembalikan otomatis.</li>
+          <li>Penjual tidak konfirmasi dalam <strong>24 jam</strong>, atau pesanan dibatalkan: status <code>cancelled/refunded</code>.</li>
+          <li>Tanpa konfirmasi atau komplain <strong>7 hari</strong> setelah dikirim: otomatis <code>success/released</code>.</li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- DIAGRAM 3 -->
+    <section class="diagram-card" id="card-d3">
+      <div class="diagram-header">
+        <h2>Diagram 3: Komplain (Dispute)</h2>
+        <span class="diagram-tag">4 Lajur &middot; 6 Langkah</span>
+      </div>
+
+      <div class="swimlane-wrap" data-diagram="d3">
+        <div class="swimlane-grid cols-4">
+          <div class="lane-header teal">Pembeli<small>buyer</small></div>
+          <div class="lane-header gray">Sistem<small>aktor otomatis</small></div>
+          <div class="lane-header purple">Penjual<small>seller</small></div>
+          <div class="lane-header coral">Admin<small>admin</small></div>
+        </div>
+        <div class="lane-bg cols-4">
+          <div class="lane-col teal"></div>
+          <div class="lane-col gray"></div>
+          <div class="lane-col purple"></div>
+          <div class="lane-col coral"></div>
+        </div>
+        <svg class="arrows-svg" id="svg-d3"></svg>
+
+        <div class="steps-layer cols-4" id="steps-d3">
+          <div class="node teal" id="d3-1" style="grid-column: 1; grid-row: 1;">
+            <span class="node-num">1</span>
+            <div class="node-body">
+              <div class="node-title">Ajukan komplain</div>
+              <div class="node-sub">Dalam masa 7 hari</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d3-2" style="grid-column: 2; grid-row: 2;">
+            <span class="node-num">2</span>
+            <div class="node-body">
+              <div class="node-title">Bekukan dana</div>
+              <div class="node-sub">Status disputed</div>
+            </div>
+          </div>
+
+          <div class="node purple" id="d3-3" style="grid-column: 3; grid-row: 3;">
+            <span class="node-num">3</span>
+            <div class="node-body">
+              <div class="node-title">Tanggapi</div>
+              <div class="node-sub">Balas komplain</div>
+            </div>
+          </div>
+
+          <div class="node coral" id="d3-4" style="grid-column: 4; grid-row: 4;">
+            <span class="node-num">4</span>
+            <div class="node-body">
+              <div class="node-title">Putuskan</div>
+              <div class="node-sub">Release atau refund</div>
+            </div>
+          </div>
+
+          <div class="node gray" id="d3-5" style="grid-column: 2; grid-row: 5;">
+            <span class="node-num">5</span>
+            <div class="node-body">
+              <div class="node-title">Jalankan putusan</div>
+              <div class="node-sub">Dana cair / kembali</div>
+            </div>
+          </div>
+
+          <div class="node teal" id="d3-6" style="grid-column: 1; grid-row: 6;">
+            <span class="node-num">6</span>
+            <div class="node-body">
+              <div class="node-title">Terima hasil</div>
+              <div class="node-sub">Pesanan selesai/batal</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <p class="footer-note">
+      Dokumentasi Proyek 2 Vendora &middot; Pembayaran bersifat simulasi (dummy) &middot; Periode: 15 menit bayar, 24 jam konfirmasi, 7 hari auto-selesai/komplain.
+    </p>
+  </div>
+
+  <script>
+    const CONNECTIONS = {
+      d1: [
+        ["d1-1", "d1-2"],
+        ["d1-2", "d1-3"],
+        ["d1-3", "d1-4"],
+        ["d1-4", "d1-5"],
+        ["d1-5", "d1-6"],
+        ["d1-6", "d1-7"],
+        ["d1-7", "d1-8"],
+        ["d1-8", "d1-9"],
+        ["d1-9", "d1-10"],
+        ["d1-10", "d1-11"]
+      ],
+      d1_k2: [
+        ["d1-p0", "d1-s0", "dashed"],
+        ["d1-s0", "d1-9", "dashed"]
+      ],
+      d2: [
+        ["d2-1", "d2-2"],
+        ["d2-2", "d2-3"],
+        ["d2-3", "d2-4"],
+        ["d2-4", "d2-5"],
+        ["d2-5", "d2-6"],
+        ["d2-6", "d2-7"],
+        ["d2-7", "d2-8"]
+      ],
+      d3: [
+        ["d3-1", "d3-2"],
+        ["d3-2", "d3-3"],
+        ["d3-3", "d3-4"],
+        ["d3-4", "d3-5"],
+        ["d3-5", "d3-6"]
+      ]
+    };
+
+    function drawDiagramArrows(diagramId, pairs) {
+      const wrap = document.querySelector(`[data-diagram="${diagramId}"]`);
+      const svg = document.getElementById(`svg-${diagramId}`);
+      if (!wrap || !svg) return;
+
+      const wrapRect = wrap.getBoundingClientRect();
+      svg.setAttribute("viewBox", `0 0 ${wrapRect.width} ${wrapRect.height}`);
+      svg.innerHTML = `
+        <defs>
+          <marker id="arrow-${diagramId}" viewBox="0 0 10 10" refX="8.5" refY="5"
+                  markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#475569"></path>
+          </marker>
+          <marker id="arrow-${diagramId}-teal" viewBox="0 0 10 10" refX="8.5" refY="5"
+                  markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+            <path d="M 0 1.2 L 9 5 L 0 8.8 z" fill="#0f766e"></path>
+          </marker>
+        </defs>
+      `;
+
+      pairs.forEach(([fromId, toId, style]) => {
+        const a = document.getElementById(fromId);
+        const b = document.getElementById(toId);
+        if (!a || !b || a.classList.contains("hidden") || b.classList.contains("hidden")) return;
+
+        const ra = a.getBoundingClientRect();
+        const rb = b.getBoundingClientRect();
+
+        const ax = ra.left - wrapRect.left + ra.width / 2;
+        const ayBottom = ra.bottom - wrapRect.top;
+        const bx = rb.left - wrapRect.left + rb.width / 2;
+        const byTop = rb.top - wrapRect.top;
+
+        let d = "";
+        if (Math.abs(ra.top - rb.top) < 12) {
+          const fromRight = ra.right - wrapRect.left;
+          const toLeft = rb.left - wrapRect.left;
+          const midRowY = ra.top - wrapRect.top + ra.height / 2;
+          d = `M ${fromRight} ${midRowY} L ${toLeft - 2} ${midRowY}`;
+        } else if (Math.abs(ax - bx) < 4) {
+          d = `M ${ax} ${ayBottom} L ${bx} ${byTop - 2}`;
+        } else if (style === "dashed" && fromId === "d1-s0") {
+          // Route cleanly from bottom of d1-s0 down to Pembeli column (d1-9)
+          const laneX = rb.left - wrapRect.left + 20;
+          const dropY = ayBottom + 12;
+          d = `M ${ax} ${ayBottom} L ${ax} ${dropY} L ${laneX} ${dropY} L ${laneX} ${byTop - 2}`;
+        } else {
+          const midY = ayBottom + (byTop - ayBottom) / 2;
+          d = `M ${ax} ${ayBottom} L ${ax} ${midY} L ${bx} ${midY} L ${bx} ${byTop - 2}`;
+        }
+
+        const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+        path.setAttribute("d", d);
+        path.setAttribute("fill", "none");
+        path.setAttribute("stroke", style === "dashed" ? "#0f766e" : "#475569");
+        path.setAttribute("stroke-width", "1.75");
+        path.setAttribute("stroke-linejoin", "round");
+        if (style === "dashed") {
+          path.setAttribute("stroke-dasharray", "5 4");
+          path.setAttribute("marker-end", `url(#arrow-${diagramId}-teal)`);
+        } else {
+          path.setAttribute("marker-end", `url(#arrow-${diagramId})`);
+        }
+        svg.appendChild(path);
+      });
+    }
+
+    function renderAll() {
+      const showK2 = document.getElementById("toggle-koreksi2").checked;
+      document.querySelectorAll(".k2-node").forEach((el) => {
+        el.classList.toggle("hidden", !showK2);
+      });
+
+      // Shift d1-2 down slightly? No, d1-s0 is row 2 col 2 and d1-2 is row 2 col 2!
+      // When Koreksi 2 is ON, put d1-s0 at col 1 row 2 (or shift seller rows) so they never overlap!
+      const s0 = document.getElementById("d1-s0");
+      const d1_2 = document.getElementById("d1-2");
+      if (showK2) {
+        // Put d1-s0 in col 2 row 1, and d1-2 stays col 2 row 2 — zero overlap!
+        s0.style.gridColumn = "2";
+        s0.style.gridRow = "1";
+        d1_2.style.gridRow = "2";
+        document.getElementById("tag-d1").textContent = "4 Lajur · 11 Langkah + 2 Langkah Paralel (Koreksi 1 & 2)";
+      } else {
+        document.getElementById("tag-d1").textContent = "4 Lajur · 11 Langkah (Termasuk Koreksi 1)";
+      }
+
+      const d1Pairs = showK2 ? [...CONNECTIONS.d1, ...CONNECTIONS.d1_k2] : CONNECTIONS.d1;
+      drawDiagramArrows("d1", d1Pairs);
+      drawDiagramArrows("d2", CONNECTIONS.d2);
+      drawDiagramArrows("d3", CONNECTIONS.d3);
+    }
+
+    document.getElementById("toggle-koreksi2").addEventListener("change", renderAll);
+    window.addEventListener("load", renderAll);
+    window.addEventListener("resize", renderAll);
+    window.addEventListener("beforeprint", renderAll);
+  </script>
+</body>
+</html>
