@@ -44,9 +44,9 @@ func usersCol() *mongo.Collection { return config.DB.Collection("users") }
 // phoneLabel: nama saluran nomor HP sesuai penyedia yang aktif.
 func phoneLabel() string {
 	switch {
-	case os.Getenv("FONNTE_TOKEN") != "":
+	case strings.TrimSpace(os.Getenv("FONNTE_TOKEN")) != "":
 		return "WhatsApp"
-	case os.Getenv("TWILIO_ACCOUNT_SID") != "":
+	case strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")) != "":
 		return "SMS"
 	}
 	return "WhatsApp / SMS"
@@ -226,6 +226,95 @@ func Login(c *fiber.Ctx) error {
 	})
 }
 
+// ─── POST /api/auth/register/start ───────────────────────────────────────────
+// Memulai pendaftaran akun baru dengan verifikasi OTP (Email atau WhatsApp/SMS).
+// Akun belum dimasukkan ke koleksi `users` sebelum kode OTP berhasil diverifikasi.
+func RegisterStart(c *fiber.Ctx) error {
+	var req RegisterReq
+	if err := c.BodyParser(&req); err != nil {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Permintaan tidak valid")
+	}
+
+	req.Name = strings.TrimSpace(req.Name)
+	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+	if req.Role == "" {
+		req.Role = "buyer"
+	}
+	if req.Name == "" || req.Email == "" || req.Password == "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Nama, email, dan kata sandi wajib diisi")
+	}
+	if !helper.IsEmail(req.Email) {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Format email belum benar")
+	}
+	if len(req.Password) < minPasswordChars {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Kata sandi minimal 8 karakter")
+	}
+	if req.Role != "seller" && req.Role != "buyer" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Peran akun tidak valid")
+	}
+
+	phoneE164 := ""
+	if strings.TrimSpace(req.Phone) != "" {
+		phoneE164 = helper.NormalizePhone(req.Phone)
+		if phoneE164 == "" {
+			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Nomor HP belum benar. Contoh: 0812 3456 7890")
+		}
+	}
+
+	if !dbReady(c) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+
+	emailFilter := bson.M{"email": bson.M{"$regex": "^" + regexp.QuoteMeta(req.Email) + "$", "$options": "i"}}
+	if n, _ := usersCol().CountDocuments(ctx, emailFilter); n > 0 {
+		return helper.ErrorResponse(c, fiber.StatusConflict, "Email sudah terdaftar")
+	}
+	if phoneE164 != "" {
+		if existing, _ := findUsersByIdentifier(ctx, phoneE164); len(existing) > 0 {
+			return helper.ErrorResponse(c, fiber.StatusConflict, "Nomor HP sudah dipakai akun lain")
+		}
+	}
+
+	hashedPassword, err := bcrypt.GenerateFromPassword([]byte(req.Password), bcrypt.DefaultCost)
+	if err != nil {
+		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal mengamankan kata sandi")
+	}
+
+	now := time.Now()
+	ch := &model.OTPChallenge{
+		ID:      primitive.NewObjectID(),
+		Purpose: "register",
+		PendingReg: &model.PendingRegistration{
+			Name:         req.Name,
+			Email:        req.Email,
+			Phone:        strings.TrimSpace(req.Phone),
+			PhoneE164:    phoneE164,
+			PasswordHash: string(hashedPassword),
+			Role:         req.Role,
+		},
+		ExpiresAt: now.Add(otpChallengeTTL),
+		CreatedAt: now,
+	}
+	if _, err := otpCol().InsertOne(ctx, ch); err != nil {
+		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal memulai verifikasi pendaftaran")
+	}
+
+	channels := []channelInfo{
+		{Type: "email", Masked: helper.MaskEmail(req.Email), Label: "Email"},
+	}
+	if phoneE164 != "" {
+		channels = append(channels, channelInfo{Type: "phone", Masked: helper.MaskPhone(phoneE164), Label: phoneLabel()})
+	}
+
+	return helper.SuccessResponse(c, fiber.StatusOK, "Pilih ke mana kode verifikasi dikirim", fiber.Map{
+		"challenge_id": ch.ID.Hex(),
+		"channels":     channels,
+	})
+}
+
 // ─── POST /api/auth/otp/send ─────────────────────────────────────────────────
 type SendOTPReq struct {
 	ChallengeID string `json:"challenge_id"`
@@ -267,21 +356,37 @@ func SendOTP(c *fiber.Ctx) error {
 		})
 	}
 
-	var user model.User
-	if err := usersCol().FindOne(ctx, bson.M{"_id": ch.UserID}).Decode(&user); err != nil {
-		return helper.ErrorResponse(c, fiber.StatusNotFound, "Akun tidak ditemukan")
+	var targetName, targetEmail, targetPhone, targetPhoneE164 string
+	if ch.Purpose == "register" {
+		if ch.PendingReg == nil {
+			return helper.ErrorResponse(c, fiber.StatusGone, "Data pendaftaran kedaluwarsa. Ulangi pendaftaran.")
+		}
+		targetName = ch.PendingReg.Name
+		targetEmail = ch.PendingReg.Email
+		targetPhone = ch.PendingReg.Phone
+		targetPhoneE164 = ch.PendingReg.PhoneE164
+	} else {
+		var user model.User
+		if err := usersCol().FindOne(ctx, bson.M{"_id": ch.UserID}).Decode(&user); err != nil {
+			return helper.ErrorResponse(c, fiber.StatusNotFound, "Akun tidak ditemukan")
+		}
+		targetName = user.Name
+		targetEmail = user.Email
+		targetPhone = user.Phone
+		targetPhoneE164 = user.PhoneE164
 	}
+
 	var dest, masked string
 	switch req.Channel {
 	case "email":
-		if !helper.IsEmail(user.Email) {
+		if !helper.IsEmail(targetEmail) {
 			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Akun ini tidak punya email yang valid")
 		}
-		dest, masked = user.Email, helper.MaskEmail(user.Email)
+		dest, masked = targetEmail, helper.MaskEmail(targetEmail)
 	case "phone":
-		dest = user.PhoneE164
+		dest = targetPhoneE164
 		if dest == "" {
-			dest = helper.NormalizePhone(user.Phone)
+			dest = helper.NormalizePhone(targetPhone)
 		}
 		if dest == "" {
 			return helper.ErrorResponse(c, fiber.StatusBadRequest, "Akun ini tidak punya nomor HP yang valid")
@@ -298,7 +403,7 @@ func SendOTP(c *fiber.Ctx) error {
 
 	var devMode bool
 	if req.Channel == "email" {
-		devMode, err = helper.SendEmailOTP(dest, user.Name, code, ch.Purpose)
+		devMode, err = helper.SendEmailOTP(dest, targetName, code, ch.Purpose)
 	} else {
 		devMode, err = helper.SendPhoneOTP(dest, code, ch.Purpose)
 	}
@@ -386,6 +491,50 @@ func VerifyOTP(c *fiber.Ctx) error {
 			msg += " Minta kode baru."
 		}
 		return helper.ErrorResponse(c, fiber.StatusUnauthorized, msg)
+	}
+
+	if ch.Purpose == "register" {
+		if ch.PendingReg == nil {
+			return helper.ErrorResponse(c, fiber.StatusGone, "Data pendaftaran kedaluwarsa. Ulangi pendaftaran.")
+		}
+		reg := ch.PendingReg
+		emailFilter := bson.M{"email": bson.M{"$regex": "^" + regexp.QuoteMeta(reg.Email) + "$", "$options": "i"}}
+		if n, _ := usersCol().CountDocuments(ctx, emailFilter); n > 0 {
+			return helper.ErrorResponse(c, fiber.StatusConflict, "Email sudah terdaftar")
+		}
+		if reg.PhoneE164 != "" {
+			if existing, _ := findUsersByIdentifier(ctx, reg.PhoneE164); len(existing) > 0 {
+				return helper.ErrorResponse(c, fiber.StatusConflict, "Nomor HP sudah dipakai akun lain")
+			}
+		}
+		newUser := model.User{
+			ID:            primitive.NewObjectID(),
+			Name:          reg.Name,
+			Email:         reg.Email,
+			Phone:         reg.Phone,
+			PhoneE164:     reg.PhoneE164,
+			Password:      reg.PasswordHash,
+			Role:          reg.Role,
+			EmailVerified: ch.Channel == "email" && !ch.DevMode,
+			PhoneVerified: ch.Channel == "phone" && !ch.DevMode,
+			CreatedAt:     primitive.NewDateTimeFromTime(time.Now()),
+		}
+		if _, err := usersCol().InsertOne(ctx, newUser); err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyelesaikan pendaftaran akun")
+		}
+		_, _ = otpCol().UpdateOne(ctx, bson.M{"_id": ch.ID}, bson.M{"$set": bson.M{
+			"user_id":  newUser.ID,
+			"verified": true,
+			"used":     true,
+		}})
+		sessionToken, err := IssueSession(newUser.ID)
+		if err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal membuat sesi")
+		}
+		return helper.SuccessResponse(c, fiber.StatusOK, "Akun berhasil diverifikasi dan dibuat", fiber.Map{
+			"token": sessionToken,
+			"user":  newUser,
+		})
 	}
 
 	var user model.User

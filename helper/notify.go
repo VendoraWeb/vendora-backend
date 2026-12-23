@@ -37,10 +37,14 @@ var httpClient = &http.Client{Timeout: 12 * time.Second}
 func devLogEnabled() bool { return strings.EqualFold(os.Getenv("OTP_DEV_LOG"), "true") }
 
 func purposeText(purpose string) string {
-	if purpose == "reset" {
+	switch purpose {
+	case "reset":
 		return "mengatur ulang kata sandi"
+	case "register":
+		return "verifikasi pendaftaran akun baru"
+	default:
+		return "masuk ke akun"
 	}
-	return "masuk ke akun"
 }
 
 // OTPMessage adalah teks pendek untuk WhatsApp/SMS.
@@ -56,9 +60,9 @@ func SendEmailOTP(to, name, code, purpose string) (devMode bool, err error) {
 	text := OTPMessage(code, purpose)
 
 	switch {
-	case os.Getenv("RESEND_API_KEY") != "":
+	case strings.TrimSpace(os.Getenv("RESEND_API_KEY")) != "":
 		return false, sendResend(to, subject, html, text)
-	case os.Getenv("SMTP_HOST") != "":
+	case strings.TrimSpace(os.Getenv("SMTP_HOST")) != "":
 		return false, sendSMTP(to, subject, html, text)
 	case devLogEnabled():
 		log.Printf("[OTP DEV] email ke %s (%s): %s", to, purpose, code)
@@ -71,9 +75,9 @@ func SendEmailOTP(to, name, code, purpose string) (devMode bool, err error) {
 func SendPhoneOTP(phoneE164, code, purpose string) (devMode bool, err error) {
 	msg := OTPMessage(code, purpose)
 	switch {
-	case os.Getenv("FONNTE_TOKEN") != "":
+	case strings.TrimSpace(os.Getenv("FONNTE_TOKEN")) != "":
 		return false, sendFonnte(phoneE164, msg)
-	case os.Getenv("TWILIO_ACCOUNT_SID") != "":
+	case strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID")) != "":
 		return false, sendTwilio("+"+phoneE164, msg)
 	case devLogEnabled():
 		log.Printf("[OTP DEV] HP %s (%s): %s", phoneE164, purpose, code)
@@ -105,20 +109,20 @@ func sendResend(to, subject, html, text string) error {
 		"from": emailFrom(), "to": []string{to}, "subject": subject, "html": html, "text": text,
 	})
 	req, _ := http.NewRequest("POST", "https://api.resend.com/emails", bytes.NewReader(body))
-	req.Header.Set("Authorization", "Bearer "+os.Getenv("RESEND_API_KEY"))
+	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(os.Getenv("RESEND_API_KEY")))
 	req.Header.Set("Content-Type", "application/json")
 	return doRequest(req, "resend")
 }
 
 // ── SMTP (mis. Gmail: smtp.gmail.com:587 + App Password) ────────────────────
 func sendSMTP(to, subject, html, text string) error {
-	host := os.Getenv("SMTP_HOST")
-	port := os.Getenv("SMTP_PORT")
+	host := strings.TrimSpace(os.Getenv("SMTP_HOST"))
+	port := strings.TrimSpace(os.Getenv("SMTP_PORT"))
 	if port == "" {
 		port = "587"
 	}
-	user := os.Getenv("SMTP_USER")
-	pass := strings.ReplaceAll(os.Getenv("SMTP_PASS"), " ", "") // App Password Gmail sering disalin dengan spasi
+	user := strings.TrimSpace(os.Getenv("SMTP_USER"))
+	pass := strings.ReplaceAll(strings.TrimSpace(os.Getenv("SMTP_PASS")), " ", "") // App Password Gmail sering disalin dengan spasi
 	from := emailFrom()
 	fromAddr := from
 	if i := strings.Index(from, "<"); i >= 0 {
@@ -150,7 +154,7 @@ func sendFonnte(phoneE164, message string) error {
 	form.Set("message", message)
 	form.Set("countryCode", "62")
 	req, _ := http.NewRequest("POST", "https://api.fonnte.com/send", strings.NewReader(form.Encode()))
-	req.Header.Set("Authorization", os.Getenv("FONNTE_TOKEN"))
+	req.Header.Set("Authorization", strings.TrimSpace(os.Getenv("FONNTE_TOKEN")))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := httpClient.Do(req)
@@ -180,13 +184,13 @@ func sendFonnte(phoneE164, message string) error {
 
 // ── Twilio (SMS) ─────────────────────────────────────────────────────────────
 func sendTwilio(to, message string) error {
-	sid := os.Getenv("TWILIO_ACCOUNT_SID")
+	sid := strings.TrimSpace(os.Getenv("TWILIO_ACCOUNT_SID"))
 	form := url.Values{}
 	form.Set("To", to)
-	form.Set("From", os.Getenv("TWILIO_FROM"))
+	form.Set("From", strings.TrimSpace(os.Getenv("TWILIO_FROM")))
 	form.Set("Body", message)
 	req, _ := http.NewRequest("POST", "https://api.twilio.com/2010-04-01/Accounts/"+sid+"/Messages.json", strings.NewReader(form.Encode()))
-	req.SetBasicAuth(sid, os.Getenv("TWILIO_AUTH_TOKEN"))
+	req.SetBasicAuth(sid, strings.TrimSpace(os.Getenv("TWILIO_AUTH_TOKEN")))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	return doRequest(req, "twilio")
 }

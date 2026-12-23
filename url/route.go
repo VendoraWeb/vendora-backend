@@ -123,6 +123,7 @@ func SetupRoutesWithoutIndexes(app *fiber.App) {
 	rlShopVisit := controller.RateLimit("shop_visit", 30, time.Minute)
 
 	api.Post("/register", rlRegister, controller.Register)
+	api.Post("/auth/register/start", rlRegister, controller.RegisterStart)
 	api.Post("/login", rlLogin, controller.Login) // email/nomor HP + kata sandi
 	api.Post("/logout", controller.Logout)
 	api.Get("/me", auth, controller.GetMe)

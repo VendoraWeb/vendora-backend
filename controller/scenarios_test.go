@@ -39,6 +39,7 @@ func doJSON(t *testing.T, app *fiber.App, method, path string, body interface{},
 func TestScenario01_AuthRegistrationAndSessionGuards(t *testing.T) {
 	app := fiber.New()
 	app.Post("/api/register", Register)
+	app.Post("/api/auth/register/start", RegisterStart)
 	app.Post("/api/login", Login)
 	app.Post("/api/logout", Logout)
 	app.Get("/api/me", RequireAuth, GetMe)
@@ -58,6 +59,9 @@ func TestScenario01_AuthRegistrationAndSessionGuards(t *testing.T) {
 	for _, tc := range badRegisters {
 		if resp := doJSON(t, app, "POST", "/api/register", tc.body, ""); resp.StatusCode != 400 {
 			t.Errorf("%s: got %d, want 400", tc.name, resp.StatusCode)
+		}
+		if resp := doJSON(t, app, "POST", "/api/auth/register/start", tc.body, ""); resp.StatusCode != 400 {
+			t.Errorf("register/start %s: got %d, want 400", tc.name, resp.StatusCode)
 		}
 	}
 
