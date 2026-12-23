@@ -33,8 +33,14 @@ func Register(c *fiber.Ctx) error {
 
 	req.Name = strings.TrimSpace(req.Name)
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
-	if req.Name == "" || req.Email == "" || req.Password == "" || req.Role == "" {
-		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Nama, email, kata sandi, dan peran wajib diisi")
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+	if req.Role == "" {
+		// Model 1 akun (seperti Shopee): semua pendaftar mulai sebagai akun standar yang bisa belanja
+		// dan kapan saja membuka ruko virtual dari halaman Toko Saya tanpa membuat akun kedua.
+		req.Role = "buyer"
+	}
+	if req.Name == "" || req.Email == "" || req.Password == "" {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Nama, email, dan kata sandi wajib diisi")
 	}
 	if !helper.IsEmail(req.Email) {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Format email belum benar")
@@ -42,9 +48,9 @@ func Register(c *fiber.Ctx) error {
 	if len(req.Password) < minPasswordChars {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Kata sandi minimal 8 karakter")
 	}
-	// Pendaftaran publik hanya untuk pembeli & penjual — akun admin tidak boleh dibuat dari luar.
+	// Pendaftaran publik hanya untuk pengguna umum (buyer/seller) — akun admin tidak boleh dibuat dari luar.
 	if req.Role != "seller" && req.Role != "buyer" {
-		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Peran harus pembeli atau penjual")
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Peran akun tidak valid")
 	}
 
 	phoneE164 := ""

@@ -1,9 +1,12 @@
 package controller
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -28,6 +31,7 @@ import (
 const (
 	maxChatText  = 2000
 	maxChatImage = 3 << 20 // 3 MB setelah didekode (foto sudah dikompres di browser)
+	maxChatFile  = 5 << 20 // 5 MB untuk lampiran dokumen (PDF, DOCX, DOC, XLSX, TXT, CSV)
 )
 
 var allowedChatMime = map[string]bool{
@@ -37,12 +41,185 @@ var allowedChatMime = map[string]bool{
 	"image/gif":  true,
 }
 
+var allowedChatDocMime = map[string]string{
+	"application/pdf": ".pdf",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document": ".docx",
+	"application/msword": ".doc",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ".xlsx",
+	"text/plain": ".txt",
+	"text/csv":   ".csv",
+}
+
 type SendMsgReq struct {
-	ReceiverID string `json:"receiver_id"` // diisi pihak ruko: ID pembeli yang dibalas
-	ShopID     string `json:"shop_id"`
-	Text       string `json:"text"`
-	Image      string `json:"image"`              // data URL: data:image/jpeg;base64,....
-	ReplyTo    string `json:"reply_to,omitempty"` // opsional: ID pesan yang dibalas
+	ReceiverID string                 `json:"receiver_id"` // diisi pihak ruko: ID pembeli yang dibalas
+	ShopID     string                 `json:"shop_id"`
+	Text       string                 `json:"text"`
+	Image      string                 `json:"image"`               // data URL foto (kompatibilitas lama)
+	File       string                 `json:"file,omitempty"`      // data URL foto atau dokumen (PDF/DOCX/XLSX/TXT/CSV)
+	FileName   string                 `json:"file_name,omitempty"` // nama asli file yang dikirim
+	ReplyTo    string                 `json:"reply_to,omitempty"`  // opsional: ID pesan yang dibalas
+	Context    *model.ChatContextCard `json:"context,omitempty"`   // opsional: kartu konteks produk/pesanan
+}
+
+// sanitizeChatFilename membersihkan nama file dari path traversal, karakter kontrol,
+// serta tanda kutip agar aman pada header Content-Disposition.
+func sanitizeChatFilename(raw, fallbackExt string) string {
+	base := strings.TrimSpace(filepath.Base(strings.ReplaceAll(raw, "\\", "/")))
+	if base == "" || base == "." || base == "/" {
+		base = "lampiran" + fallbackExt
+	}
+	var b strings.Builder
+	count := 0
+	for _, r := range base {
+		if r < 32 || r == 127 || r == '"' || r == '\'' || r == '/' || r == '\\' || r == ';' {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= 100 {
+			break
+		}
+	}
+	out := strings.TrimSpace(b.String())
+	if out == "" {
+		return "lampiran" + fallbackExt
+	}
+	if fallbackExt != "" && !strings.Contains(out, ".") {
+		out += fallbackExt
+	}
+	return out
+}
+
+// verifyChatDocMagic memastikan isi file dokumen cocok dengan tanda tangan binernya
+// (magic bytes) sehingga file berbahaya seperti HTML/JS/EXE yang diganti ekstensinya ditolak.
+func verifyChatDocMagic(mime string, data []byte) bool {
+	if len(data) == 0 {
+		return false
+	}
+	switch mime {
+	case "application/pdf":
+		return bytes.HasPrefix(data, []byte("%PDF-"))
+	case "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":
+		return bytes.HasPrefix(data, []byte("PK\x03\x04"))
+	case "application/msword":
+		return bytes.HasPrefix(data, []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1})
+	case "text/plain", "text/csv":
+		if !utf8.Valid(data) {
+			return false
+		}
+		headLen := len(data)
+		if headLen > 512 {
+			headLen = 512
+		}
+		lower := strings.ToLower(string(data[:headLen]))
+		if strings.Contains(lower, "<script") || strings.Contains(lower, "<!doctype html") || strings.Contains(lower, "<html") || strings.Contains(lower, "<svg") {
+			return false
+		}
+		return true
+	default:
+		return false
+	}
+}
+
+// decodeChatAttachment memvalidasi & mendekode lampiran foto maupun dokumen (PDF, DOCX, DOC, XLSX, TXT, CSV).
+func decodeChatAttachment(s, rawName string) (mime, safeName, kind string, data []byte, errMsg string) {
+	const prefix = "data:"
+	if !strings.HasPrefix(s, prefix) {
+		return "", "", "", nil, "Format lampiran tidak dikenali"
+	}
+	comma := strings.IndexByte(s, ',')
+	if comma < 0 {
+		return "", "", "", nil, "Format lampiran tidak dikenali"
+	}
+	meta := s[len(prefix):comma]
+	if !strings.HasSuffix(meta, ";base64") {
+		return "", "", "", nil, "Format lampiran tidak dikenali"
+	}
+	rawMime := strings.ToLower(strings.TrimSpace(strings.TrimSuffix(meta, ";base64")))
+	if semi := strings.IndexByte(rawMime, ';'); semi >= 0 {
+		rawMime = strings.TrimSpace(rawMime[:semi])
+	}
+
+	isImg := allowedChatMime[rawMime]
+	docExt, isDoc := allowedChatDocMime[rawMime]
+	if !isImg && !isDoc {
+		return "", "", "", nil, "Format didukung: JPG, PNG, WEBP, GIF, PDF, DOCX, DOC, XLSX, TXT, atau CSV"
+	}
+
+	limit := maxChatFile
+	if isImg {
+		limit = maxChatImage
+	}
+	payload := s[comma+1:]
+	if base64.StdEncoding.DecodedLen(len(payload)) > limit+4 {
+		if isImg {
+			return "", "", "", nil, "Ukuran foto maksimal 3 MB"
+		}
+		return "", "", "", nil, "Ukuran file maksimal 5 MB"
+	}
+	data, err := base64.StdEncoding.DecodeString(payload)
+	if err != nil || len(data) == 0 {
+		return "", "", "", nil, "File rusak atau kosong, coba pilih ulang"
+	}
+	if len(data) > limit {
+		if isImg {
+			return "", "", "", nil, "Ukuran foto maksimal 3 MB"
+		}
+		return "", "", "", nil, "Ukuran file maksimal 5 MB"
+	}
+
+	if isImg {
+		sniffed := http.DetectContentType(data)
+		if !allowedChatMime[sniffed] {
+			return "", "", "", nil, "File yang dikirim bukan foto valid"
+		}
+		ext := ".jpg"
+		switch sniffed {
+		case "image/png":
+			ext = ".png"
+		case "image/webp":
+			ext = ".webp"
+		case "image/gif":
+			ext = ".gif"
+		}
+		return sniffed, sanitizeChatFilename(rawName, ext), "image", data, ""
+	}
+
+	if !verifyChatDocMagic(rawMime, data) {
+		return "", "", "", nil, "Isi dokumen tidak sesuai format atau ditolak demi keamanan"
+	}
+	return rawMime, sanitizeChatFilename(rawName, docExt), "file", data, ""
+}
+
+// sanitizeContextCard memvalidasi kartu konteks produk/pesanan agar bebas tautan berbahaya.
+func sanitizeContextCard(in *model.ChatContextCard) *model.ChatContextCard {
+	if in == nil {
+		return nil
+	}
+	kind := strings.ToLower(strings.TrimSpace(in.Type))
+	if kind != "product" && kind != "order" {
+		return nil
+	}
+	title := cleanText(in.Title, 120)
+	if title == "" {
+		return nil
+	}
+	meta := cleanText(in.Meta, 80)
+	refID := cleanText(in.RefID, 48)
+	link := safeNotifLink(in.Link)
+	img := strings.TrimSpace(in.Image)
+	if img != "" && !strings.HasPrefix(img, "https://") && !strings.HasPrefix(img, "/media/") && !strings.HasPrefix(img, "/api/media/") {
+		img = ""
+	}
+	return &model.ChatContextCard{
+		Type:  kind,
+		RefID: refID,
+		Title: title,
+		Meta:  meta,
+		Image: img,
+		Link:  link,
+	}
 }
 
 // decodeDataURL memvalidasi & mendekode foto dari browser.
@@ -101,6 +278,11 @@ func GetChatMedia(c *fiber.Ctx) error {
 	c.Set(fiber.HeaderContentType, media.Mime)
 	c.Set(fiber.HeaderCacheControl, "private, max-age=31536000, immutable")
 	c.Set("X-Content-Type-Options", "nosniff")
+	if !allowedChatMime[media.Mime] {
+		name := sanitizeChatFilename(media.FileName, allowedChatDocMime[media.Mime])
+		c.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, name))
+		c.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	}
 	return c.Send(media.Data)
 }
 
@@ -120,8 +302,12 @@ func SendMessage(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Permintaan tidak valid")
 	}
 	req.Text = strings.TrimSpace(req.Text)
-	if req.ShopID == "" || (req.Text == "" && req.Image == "") {
-		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pesan atau foto wajib diisi")
+	rawAttachment := strings.TrimSpace(req.File)
+	if rawAttachment == "" {
+		rawAttachment = strings.TrimSpace(req.Image)
+	}
+	if req.ShopID == "" || (req.Text == "" && rawAttachment == "") {
+		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pesan atau lampiran wajib diisi")
 	}
 	if utf8.RuneCountInString(req.Text) > maxChatText {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pesan terlalu panjang (maksimal 2000 karakter)")
@@ -186,17 +372,34 @@ func SendMessage(c *fiber.Ctx) error {
 			msg.ReplyPreview = preview
 		}
 	}
-	if req.Image != "" {
-		mime, data, msgErr := decodeDataURL(req.Image)
+	msg.Context = sanitizeContextCard(req.Context)
+	if rawAttachment != "" {
+		mime, safeName, kind, data, msgErr := decodeChatAttachment(rawAttachment, req.FileName)
 		if msgErr != "" {
 			return helper.ErrorResponse(c, fiber.StatusBadRequest, msgErr)
 		}
-		media := model.ChatMedia{ID: primitive.NewObjectID(), ShopID: shopOID, SenderID: me.ID, Mime: mime, Data: data,
-			CreatedAt: primitive.NewDateTimeFromTime(now)}
-		if _, err := config.DB.Collection("chat_media").InsertOne(ctx, media); err != nil {
-			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyimpan foto")
+		media := model.ChatMedia{
+			ID:        primitive.NewObjectID(),
+			ShopID:    shopOID,
+			SenderID:  me.ID,
+			FileName:  safeName,
+			Mime:      mime,
+			Data:      data,
+			CreatedAt: primitive.NewDateTimeFromTime(now),
 		}
-		msg.Image = media.ID.Hex()
+		if _, err := config.DB.Collection("chat_media").InsertOne(ctx, media); err != nil {
+			return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Gagal menyimpan lampiran")
+		}
+		if kind == "image" {
+			msg.Image = media.ID.Hex()
+		}
+		msg.Attachment = &model.ChatAttachment{
+			ID:   media.ID.Hex(),
+			Name: safeName,
+			Mime: mime,
+			Size: int64(len(data)),
+			Kind: kind,
+		}
 	}
 	if _, err := config.DB.Collection("messages").InsertOne(ctx, msg); err != nil {
 		return helper.ErrorResponse(c, fiber.StatusInternalServerError, "Pesan gagal terkirim")
@@ -346,6 +549,8 @@ func GetBuyerInbox(c *fiber.Ctx) error {
 		previewText := msg.Text
 		if msg.DeletedAt != nil {
 			previewText = "Pesan telah dihapus"
+		} else if previewText == "" && msg.Attachment != nil && msg.Attachment.Kind == "file" {
+			previewText = "[File] " + msg.Attachment.Name
 		}
 		item, ok := byShop[msg.ShopID]
 		if !ok {
@@ -413,6 +618,8 @@ func GetSellerInbox(c *fiber.Ctx) error {
 		previewText := msg.Text
 		if msg.DeletedAt != nil {
 			previewText = "Pesan telah dihapus"
+		} else if previewText == "" && msg.Attachment != nil && msg.Attachment.Kind == "file" {
+			previewText = "[File] " + msg.Attachment.Name
 		}
 		item, ok := byBuyer[buyer]
 		if !ok {

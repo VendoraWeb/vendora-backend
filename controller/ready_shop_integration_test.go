@@ -5,12 +5,12 @@ import (
 	"testing"
 )
 
-// ─── SKENARIO 29: Ruko Siap Pakai (Kebaruan 2) ──────────────────────────────
+// ─── SKENARIO 36: Ruko Siap Pakai (Kebaruan 2) ──────────────────────────────
 // Penjual menyewa ruko dengan jenis usaha (kategori), mengambil template berisi kelompok &
 // barang bawaan, membuat deskripsi otomatis, lalu menambah produk dari daftar bawaan.
 // Produk tanpa foto, dengan foto dari internet, foto milik orang lain, atau lebih dari 10 foto
 // ditolak; produk dengan beberapa foto unggahan tersimpan dan tampil dengan semua fotonya.
-func TestScenario29_ReadyShop(t *testing.T) {
+func TestScenario36_ReadyShop(t *testing.T) {
 	app, db := setupIntegrationApp(t)
 	type m = map[string]interface{}
 

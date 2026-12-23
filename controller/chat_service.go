@@ -168,6 +168,12 @@ func resolveReplyTarget(ctx context.Context, room string, shopOID, buyerOID prim
 	deleted := target.DeletedAt != nil
 	if deleted {
 		snippet = "Pesan telah dihapus"
+	} else if snippet == "" && target.Attachment != nil {
+		if target.Attachment.Kind == "image" {
+			snippet = "[Foto]"
+		} else {
+			snippet = "[File] " + target.Attachment.Name
+		}
 	} else if snippet == "" && target.Image != "" {
 		snippet = "[Foto]"
 	}
@@ -191,12 +197,26 @@ func resolveReplyTarget(ctx context.Context, room string, shopOID, buyerOID prim
 	}, nil
 }
 
-// CreateRoomMessage menyimpan pesan baru ke koleksi `messages` (dipakai bersama WS & REST).
-// Untuk percakapan pembeli pertama kali, salam otomatis toko juga dibuat dan dikembalikan sebagai greetingMsg.
+// CreateRoomMessage menyimpan pesan teks baru ke koleksi `messages` (dipakai bersama WS & REST).
 func CreateRoomMessage(ctx context.Context, user *model.User, room, rawText, replyToHex string) (msg *model.Message, greetingMsg *model.Message, rc *RoomContext, err error) {
-	cleaned, err := chathub.ValidateMessageText(rawText)
-	if err != nil {
-		return nil, nil, nil, err
+	return CreateRoomMessageWithMedia(ctx, user, room, rawText, replyToHex, "", "", nil)
+}
+
+// CreateRoomMessageWithMedia menyimpan pesan baru (teks, lampiran foto/dokumen aman, dan kartu konteks)
+// untuk seluruh jenis ruang: DM, Ruang Sengketa 3 Pihak (termasuk Admin), Grup Pemilik Ruko, dan Forum Komunitas.
+func CreateRoomMessageWithMedia(ctx context.Context, user *model.User, room, rawText, replyToHex, fileDataURL, fileName string, card *model.ChatContextCard) (msg *model.Message, greetingMsg *model.Message, rc *RoomContext, err error) {
+	rawAttachment := strings.TrimSpace(fileDataURL)
+	cleaned := strings.TrimSpace(rawText)
+	if rawAttachment == "" {
+		cleaned, err = chathub.ValidateMessageText(rawText)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	} else if cleaned != "" {
+		cleaned, err = chathub.ValidateMessageText(cleaned)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
 	rc, err = AuthorizeRoom(ctx, user, room)
 	if err != nil {
@@ -211,6 +231,7 @@ func CreateRoomMessage(ctx context.Context, user *model.User, room, rawText, rep
 		SenderName: user.Name,
 		SenderRole: user.Role,
 		Text:       cleaned,
+		Context:    sanitizeContextCard(card),
 		CreatedAt:  primitive.NewDateTimeFromTime(now),
 	}
 
@@ -234,6 +255,35 @@ func CreateRoomMessage(ctx context.Context, user *model.User, room, rawText, rep
 		}
 		if rc.OpenDisputeID != nil {
 			m.DisputeID = rc.OpenDisputeID
+		}
+	}
+
+	if rawAttachment != "" {
+		mime, safeName, kind, data, msgErr := decodeChatAttachment(rawAttachment, fileName)
+		if msgErr != "" {
+			return nil, nil, rc, fmt.Errorf("%w: %s", chathub.ErrInvalidFrame, msgErr)
+		}
+		media := model.ChatMedia{
+			ID:        primitive.NewObjectID(),
+			ShopID:    rc.ShopID,
+			SenderID:  user.ID,
+			FileName:  safeName,
+			Mime:      mime,
+			Data:      data,
+			CreatedAt: primitive.NewDateTimeFromTime(now),
+		}
+		if _, merr := config.DB.Collection("chat_media").InsertOne(ctx, media); merr != nil {
+			return nil, nil, rc, merr
+		}
+		if kind == "image" {
+			m.Image = media.ID.Hex()
+		}
+		m.Attachment = &model.ChatAttachment{
+			ID:   media.ID.Hex(),
+			Name: safeName,
+			Mime: mime,
+			Size: int64(len(data)),
+			Kind: kind,
 		}
 	}
 
@@ -541,20 +591,28 @@ func GetRoomHistory(c *fiber.Ctx) error {
 	})
 }
 
-// SendRoomMessageREST menangani POST /api/chat/room/send (fallback REST untuk grup & reply).
+// SendRoomMessageREST menangani POST /api/chat/room/send (fallback REST & unggah file/dokumen lintas ruang).
 func SendRoomMessageREST(c *fiber.Ctx) error {
 	var req struct {
-		Room    string `json:"room"`
-		Text    string `json:"text"`
-		ReplyTo string `json:"reply_to,omitempty"`
+		Room     string                 `json:"room"`
+		Text     string                 `json:"text"`
+		ReplyTo  string                 `json:"reply_to,omitempty"`
+		Image    string                 `json:"image,omitempty"`
+		File     string                 `json:"file,omitempty"`
+		FileName string                 `json:"file_name,omitempty"`
+		Context  *model.ChatContextCard `json:"context,omitempty"`
 	}
 	if err := c.BodyParser(&req); err != nil {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Permintaan tidak valid")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	rawAttachment := strings.TrimSpace(req.File)
+	if rawAttachment == "" {
+		rawAttachment = strings.TrimSpace(req.Image)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 
-	msg, _, _, err := CreateRoomMessage(ctx, currentUser(c), req.Room, req.Text, req.ReplyTo)
+	msg, _, _, err := CreateRoomMessageWithMedia(ctx, currentUser(c), req.Room, req.Text, req.ReplyTo, rawAttachment, req.FileName, req.Context)
 	if err != nil {
 		return mapChatError(c, err)
 	}

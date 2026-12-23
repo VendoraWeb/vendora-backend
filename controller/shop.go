@@ -193,8 +193,8 @@ func RentShop(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusBadRequest, "Pilih kategori ruko yang valid")
 	}
 	u := currentUser(c)
-	if u.Role != "seller" {
-		return helper.ErrorResponse(c, fiber.StatusForbidden, "Hanya akun penjual yang bisa menyewa ruko")
+	if u.Role == "admin" {
+		return helper.ErrorResponse(c, fiber.StatusForbidden, "Akun admin tidak dapat menyewa ruko")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
@@ -261,11 +261,17 @@ func RentShop(c *fiber.Ctx) error {
 		return helper.ErrorResponse(c, fiber.StatusConflict, categoryFullMsg(req.Category))
 	}
 	_, _ = categoryWaitlistCol().DeleteOne(ctx, bson.M{"category": req.Category, "user_id": u.ID})
+	// 1 akun serbaguna (ala Shopee): akun pembeli yang menyewa ruko otomatis aktif sebagai pemilik ruko (seller)
+	// namun tetap dapat berbelanja di ruko lain dengan akun yang sama.
+	u.Role = "seller"
+	u.HasShop = true
+	u.ShopID = shop.ID
+	u.ShopName = shop.Name
 	_, _ = usersCol().UpdateOne(ctx, bson.M{"_id": u.ID}, bson.M{"$set": bson.M{
-		"has_shop": true, "shop_id": shop.ID, "shop_name": shop.Name}})
+		"role": "seller", "has_shop": true, "shop_id": shop.ID, "shop_name": shop.Name}})
 
 	return helper.SuccessResponse(c, fiber.StatusCreated, "Ruko berhasil disewa dan langsung aktif", fiber.Map{
-		"shop": publicShop(ctx, &shop, u), "quote": q})
+		"shop": publicShop(ctx, &shop, u), "quote": q, "role": "seller"})
 }
 
 // ─── Daftar & detail ruko ────────────────────────────────────────────────────

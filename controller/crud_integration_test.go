@@ -15,6 +15,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -58,6 +59,31 @@ func readEnvMongoURI() string {
 	return ""
 }
 
+var (
+	sharedMongoMu     sync.Mutex
+	sharedMongoClient *mongo.Client
+)
+
+func getSharedTestClient(t *testing.T, uri string) *mongo.Client {
+	t.Helper()
+	sharedMongoMu.Lock()
+	defer sharedMongoMu.Unlock()
+	if sharedMongoClient != nil {
+		return sharedMongoClient
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri).SetMaxPoolSize(8))
+	if err != nil {
+		t.Fatalf("gagal koneksi MongoDB test: %v", err)
+	}
+	if err := client.Ping(ctx, nil); err != nil {
+		t.Fatalf("gagal ping MongoDB test: %v", err)
+	}
+	sharedMongoClient = client
+	return sharedMongoClient
+}
+
 // setupIntegrationApp menyiapkan database MongoDB sementara yang 100% terisolasi
 // (TIDAK PERNAH menyentuh vendora_db produksi) dan otomatis dihapus di t.Cleanup.
 func setupIntegrationApp(t *testing.T) (*fiber.App, *mongo.Database) {
@@ -72,16 +98,7 @@ func setupIntegrationApp(t *testing.T) (*fiber.App, *mongo.Database) {
 		t.Fatal("SAFETY GUARD: dilarang menjalankan pengujian di database produksi vendora_db!")
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	defer cancel()
-
-	client, err := mongo.Connect(ctx, options.Client().ApplyURI(uri))
-	if err != nil {
-		t.Fatalf("gagal koneksi MongoDB test: %v", err)
-	}
-	if err := client.Ping(ctx, nil); err != nil {
-		t.Fatalf("gagal ping MongoDB test: %v", err)
-	}
+	client := getSharedTestClient(t, uri)
 
 	prevDB := config.DB
 	testDB := client.Database(testDBName)
@@ -91,7 +108,6 @@ func setupIntegrationApp(t *testing.T) (*fiber.App, *mongo.Database) {
 		dropCtx, dropCancel := context.WithTimeout(context.Background(), 15*time.Second)
 		defer dropCancel()
 		_ = testDB.Drop(dropCtx)
-		_ = client.Disconnect(dropCtx)
 		config.DB = prevDB
 	})
 
@@ -229,13 +245,16 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 	}, sellerTok); st != 200 {
 		t.Fatalf("PUT /api/shop/:id -> %d: %s", st, raw)
 	}
-	// Ruko pending belum boleh tambah produk (403)
-	if st, _, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
-		"shop_id": shopID, "name": "Produk Pending", "price": 100000, "stock": 5,
-	}, sellerTok); st != 403 {
-		t.Fatalf("ruko pending seharusnya ditolak 403 saat tambah produk, dapat %d", st)
+	// Admin menangguhkan sementara ruko → ruko non-aktif tidak boleh tambah produk (403), lalu aktifkan lagi
+	if st, _, raw := apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "suspended"}, adminTok); st != 200 {
+		t.Fatalf("PUT /api/shop/:id/status (suspended) -> %d: %s", st, raw)
 	}
-	// Admin menyetujui ruko → active
+	if st, _, _ := apiReq(t, app, "POST", "/api/product", map[string]interface{}{
+		"shop_id": shopID, "name": "Produk Suspended", "price": 100000, "stock": 5,
+	}, sellerTok); st != 403 {
+		t.Fatalf("ruko non-aktif seharusnya ditolak 403 saat tambah produk, dapat %d", st)
+	}
+	// Admin mengaktifkan kembali ruko → active
 	if st, _, raw := apiReq(t, app, "PUT", "/api/shop/"+shopID+"/status", map[string]string{"status": "active"}, adminTok); st != 200 {
 		t.Fatalf("PUT /api/shop/:id/status -> %d: %s", st, raw)
 	}
@@ -417,17 +436,25 @@ func TestScenario11To16_FullEndToEndCRUDAndEscrow(t *testing.T) {
 		t.Fatalf("PUT /api/ticket/:id/reply -> %d", st)
 	}
 
-	// 16c. Notifikasi (Create → List → Read → Read-All)
-	st, nBody, raw := apiReq(t, app, "POST", "/api/notifications", map[string]string{
+	// 16c. Notifikasi (Follow ruko dulu agar memenuhi aturan pengikut promo → Create → List → Read → Read-All)
+	if st, _, raw := apiReq(t, app, "POST", "/api/shops/"+shopID+"/follow", nil, buyerTok); st != 200 && st != 201 {
+		t.Fatalf("POST /api/shops/:id/follow -> %d: %s", st, raw)
+	}
+	st, _, raw = apiReq(t, app, "POST", "/api/notifications", map[string]string{
 		"title": "Flash Sale Akhir Pekan", "message": "Diskon hingga 20% semua audio!", "link": "index.html",
 	}, sellerTok)
 	if st != 201 {
 		t.Fatalf("POST /api/notifications -> %d: %s", st, raw)
 	}
-	notifID := nBody["data"].(map[string]interface{})["id"].(string)
-	if st, _, _ := apiReq(t, app, "GET", "/api/notifications", nil, buyerTok); st != 200 {
-		t.Fatalf("GET /api/notifications -> %d", st)
+	st, listNotifBody, raw := apiReq(t, app, "GET", "/api/notifications", nil, buyerTok)
+	if st != 200 {
+		t.Fatalf("GET /api/notifications -> %d: %s", st, raw)
 	}
+	notifList, _ := listNotifBody["data"].(map[string]interface{})["notifications"].([]interface{})
+	if len(notifList) == 0 {
+		t.Fatalf("pembeli pengikut seharusnya menerima notifikasi promo")
+	}
+	notifID := notifList[0].(map[string]interface{})["id"].(string)
 	if st, _, _ := apiReq(t, app, "PUT", "/api/notifications/"+notifID+"/read", nil, buyerTok); st != 200 {
 		t.Fatalf("PUT /api/notifications/:id/read -> %d", st)
 	}

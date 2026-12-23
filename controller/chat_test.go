@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -131,5 +132,117 @@ func TestChatEditWindowAndWSErrorMapping(t *testing.T) {
 	cache.Mark("k1")
 	if !cache.Seen("k1") {
 		t.Fatal("marked key should be seen")
+	}
+}
+
+func TestDecodeChatAttachmentAndContextCard(t *testing.T) {
+	// 1. Foto PNG valid
+	pngRaw := tinyPNG(t)
+	mime, name, kind, data, msg := decodeChatAttachment(
+		"data:image/png;base64,"+base64.StdEncoding.EncodeToString(pngRaw),
+		`..\..\foto"bukti.png`,
+	)
+	if msg != "" || mime != "image/png" || kind != "image" || !bytes.Equal(data, pngRaw) || strings.Contains(name, "..") || strings.Contains(name, `"`) {
+		t.Fatalf("PNG valid gagal: mime=%q name=%q kind=%q msg=%q", mime, name, kind, msg)
+	}
+
+	// 2. Dokumen PDF valid (%PDF-)
+	pdfBytes := []byte("%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF")
+	mime, name, kind, data, msg = decodeChatAttachment(
+		"data:application/pdf;base64,"+base64.StdEncoding.EncodeToString(pdfBytes),
+		"Bukti Resi #123.pdf",
+	)
+	if msg != "" || mime != "application/pdf" || kind != "file" || name != "Bukti Resi #123.pdf" || !bytes.Equal(data, pdfBytes) {
+		t.Fatalf("PDF valid gagal: mime=%q name=%q kind=%q msg=%q", mime, name, kind, msg)
+	}
+
+	// 3. Dokumen DOCX (ZIP magic PK\x03\x04) & DOC (OLE2) & TXT/CSV valid
+	docxBytes := []byte("PK\x03\x04dummy-docx-content")
+	if _, _, k, _, m := decodeChatAttachment(
+		"data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64,"+base64.StdEncoding.EncodeToString(docxBytes),
+		"laporan.docx",
+	); m != "" || k != "file" {
+		t.Fatalf("DOCX valid ditolak: kind=%q msg=%q", k, m)
+	}
+	docBytes := []byte{0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1, 0x00, 0x01}
+	if _, _, k, _, m := decodeChatAttachment(
+		"data:application/msword;base64,"+base64.StdEncoding.EncodeToString(docBytes),
+		"surat.doc",
+	); m != "" || k != "file" {
+		t.Fatalf("DOC valid ditolak: kind=%q msg=%q", k, m)
+	}
+	if _, nm, k, _, m := decodeChatAttachment(
+		"data:text/plain;charset=utf-8;base64,"+base64.StdEncoding.EncodeToString([]byte("Catatan pesanan aman.")),
+		"catatan",
+	); m != "" || k != "file" || nm != "catatan.txt" {
+		t.Fatalf("TXT valid ditolak: name=%q kind=%q msg=%q", nm, k, m)
+	}
+
+	// 4. Kasus berbahaya yang WAJIB ditolak (XSS/HTML, spoofed PDF, EXE, >5MB)
+	badCases := map[string]string{
+		"PDF palsu isi HTML":   "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte("<script>alert(1)</script>")),
+		"TXT sisipan script":   "data:text/plain;base64," + base64.StdEncoding.EncodeToString([]byte("halo <script>alert(1)</script>")),
+		"DOCX bukan ZIP":       "data:application/vnd.openxmlformats-officedocument.wordprocessingml.document;base64," + base64.StdEncoding.EncodeToString([]byte("bukan zip")),
+		"MIME HTML dilarang":   "data:text/html;base64," + base64.StdEncoding.EncodeToString([]byte("<b>x</b>")),
+		"MIME SVG dilarang":    "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString([]byte("<svg></svg>")),
+		"File melebihi 5 MB":   "data:application/pdf;base64," + strings.Repeat("A", (maxChatFile/3+10)*4),
+	}
+	for label, payload := range badCases {
+		if _, _, _, _, errMsg := decodeChatAttachment(payload, "file"); errMsg == "" {
+			t.Errorf("%s: seharusnya ditolak", label)
+		}
+	}
+
+	// 5. Validasi Context Card (produk & pesanan)
+	goodCard := sanitizeContextCard(&model.ChatContextCard{
+		Type:  "product",
+		RefID: "p123",
+		Title: "Kemeja Linen Putih",
+		Meta:  "Rp 185.000",
+		Image: "https://example.com/a.jpg",
+		Link:  "index.html?p=p123",
+	})
+	if goodCard == nil || goodCard.Title != "Kemeja Linen Putih" || goodCard.Link != "index.html?p=p123" {
+		t.Fatalf("context card valid rusak: %+v", goodCard)
+	}
+	xssCard := sanitizeContextCard(&model.ChatContextCard{
+		Type:  "order",
+		Title: "Pesanan #ABC123",
+		Image: "javascript:alert(1)",
+		Link:  "javascript:alert(1)",
+	})
+	if xssCard == nil || xssCard.Link != "" || xssCard.Image != "" {
+		t.Fatalf("tautan berbahaya pada context card harus dibersihkan: %+v", xssCard)
+	}
+	if sanitizeContextCard(&model.ChatContextCard{Type: "evil", Title: "X"}) != nil {
+		t.Error("tipe context card tak dikenal seharusnya nil")
+	}
+}
+
+func TestMapChatErrorStatuses(t *testing.T) {
+	app := fiber.New()
+	cases := []struct {
+		path string
+		err  error
+		want int
+	}{
+		{"/unauth", fiber.ErrUnauthorized, fiber.StatusUnauthorized},
+		{"/forbid", fiber.ErrForbidden, fiber.StatusForbidden},
+		{"/notfound", fiber.ErrNotFound, fiber.StatusNotFound},
+		{"/locked", chathub.ErrChatLockedDispute, fiber.StatusForbidden},
+		{"/deleted", chathub.ErrMessageDeleted, fiber.StatusConflict},
+		{"/profanity", chathub.ErrProfanityDetected, fiber.StatusBadRequest},
+		{"/internal", errors.New("boom"), fiber.StatusInternalServerError},
+	}
+	for _, tc := range cases {
+		errVal := tc.err
+		app.Get(tc.path, func(c *fiber.Ctx) error { return mapChatError(c, errVal) })
+		resp, err := app.Test(httptest.NewRequest("GET", tc.path, nil))
+		if err != nil {
+			t.Fatalf("%s: %v", tc.path, err)
+		}
+		if resp.StatusCode != tc.want {
+			t.Errorf("%s: status = %d, want %d", tc.path, resp.StatusCode, tc.want)
+		}
 	}
 }

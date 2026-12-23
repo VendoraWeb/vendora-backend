@@ -19,16 +19,38 @@ type ReplyPreview struct {
 	Deleted    bool               `bson:"deleted,omitempty" json:"deleted,omitempty"`
 }
 
+// ChatAttachment menyimpan metadata lampiran foto atau dokumen (PDF/DOCX/XLSX/TXT/CSV)
+// yang dikirim pada ruang chat. Isi biner disimpan di koleksi `chat_media`.
+type ChatAttachment struct {
+	ID   string `bson:"id" json:"id"`
+	Name string `bson:"name" json:"name"`
+	Mime string `bson:"mime" json:"mime"`
+	Size int64  `bson:"size" json:"size"`
+	Kind string `bson:"kind" json:"kind"` // "image" atau "file"
+}
+
+// ChatContextCard menyimpan kartu konteks produk atau pesanan yang ditautkan ke pesan chat.
+type ChatContextCard struct {
+	Type  string `bson:"type" json:"type"` // "product" atau "order"
+	RefID string `bson:"ref_id,omitempty" json:"ref_id,omitempty"`
+	Title string `bson:"title" json:"title"`
+	Meta  string `bson:"meta,omitempty" json:"meta,omitempty"`
+	Image string `bson:"image,omitempty" json:"image,omitempty"`
+	Link  string `bson:"link,omitempty" json:"link,omitempty"`
+}
+
 type Message struct {
 	ID           primitive.ObjectID  `bson:"_id,omitempty" json:"id,omitempty"`
-	Room         string              `bson:"room,omitempty" json:"room,omitempty"`                 // "group:owners" atau "conv:<shop_id>:<buyer_id>"
+	Room         string              `bson:"room,omitempty" json:"room,omitempty"`                 // "group:owners", "group:community", atau "conv:<shop_id>:<buyer_id>"
 	SenderID     primitive.ObjectID  `bson:"sender_id" json:"sender_id"`
 	SenderName   string              `bson:"sender_name,omitempty" json:"sender_name,omitempty"`   // ditampilkan di ruang grup & sengketa 3 pihak
 	SenderRole   string              `bson:"sender_role,omitempty" json:"sender_role,omitempty"`   // buyer, seller, admin, system
 	ReceiverID   primitive.ObjectID  `bson:"receiver_id,omitempty" json:"receiver_id,omitempty"`   // kosong untuk grup pemilik ruko
 	ShopID       primitive.ObjectID  `bson:"shop_id,omitempty" json:"shop_id,omitempty"`           // kosong untuk grup pemilik ruko
 	Text         string              `bson:"text" json:"text"`
-	Image        string              `bson:"image,omitempty" json:"image,omitempty"`               // ID foto di koleksi chat_media
+	Image        string              `bson:"image,omitempty" json:"image,omitempty"`               // ID foto di koleksi chat_media (kompatibilitas lama)
+	Attachment   *ChatAttachment     `bson:"attachment,omitempty" json:"attachment,omitempty"`     // lampiran gambar atau dokumen aman
+	Context      *ChatContextCard    `bson:"context,omitempty" json:"context,omitempty"`           // kartu konteks produk/pesanan
 	Kind         string              `bson:"kind,omitempty" json:"kind,omitempty"`                 // "", "greeting", "system"
 	ReplyTo      *primitive.ObjectID `bson:"reply_to,omitempty" json:"reply_to,omitempty"`         // ID pesan yang dibalas
 	ReplyPreview *ReplyPreview       `bson:"reply_preview,omitempty" json:"reply_preview,omitempty"`
@@ -42,11 +64,12 @@ type Message struct {
 	CreatedAt    primitive.DateTime  `bson:"created_at" json:"created_at"`
 }
 
-// ChatMedia menyimpan foto yang dikirim lewat chat (sudah dikompres di browser).
+// ChatMedia menyimpan foto atau dokumen yang dikirim lewat chat.
 type ChatMedia struct {
 	ID        primitive.ObjectID `bson:"_id,omitempty"`
-	ShopID    primitive.ObjectID `bson:"shop_id"`
+	ShopID    primitive.ObjectID `bson:"shop_id,omitempty"`
 	SenderID  primitive.ObjectID `bson:"sender_id"`
+	FileName  string             `bson:"file_name,omitempty"`
 	Mime      string             `bson:"mime"`
 	Data      []byte             `bson:"data"`
 	CreatedAt primitive.DateTime `bson:"created_at"`
